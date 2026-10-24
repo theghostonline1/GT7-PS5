@@ -19,6 +19,9 @@ Tested on a PS5 on firmware 13.60 with game version 1.710 (EU):
 - Used car and legend car dealerships (see [Dealerships](#dealerships))
 - Runs with the PC switched off
 
+Also tested on firmware 12.40 with game version 1.670 (EU): signs in online,
+the online career saves to the PS5, and the used car dealership loads.
+
 New in 0.1.2, not tested on a console yet: the [Showcase](#showcase).
 
 ## What doesn't work yet
@@ -43,9 +46,10 @@ every request itself. Nothing on disk is changed.
 
 ## Requirements
 
-- A jailbroken PS5 that loads payloads (tested with Payload Manager 0.6.1 on 13.60)
-- Gran Turismo 7 `PPSA01316` (EU), version 01.710.000. The US version
-  `PPSA01317` is untested.
+- A jailbroken PS5 that loads payloads (tested with Payload Manager 0.6.1 on 13.60,
+  and with elfldr on 12.40)
+- Gran Turismo 7 `PPSA01316` (EU), version 01.710.000 or 01.670.000. The US
+  version `PPSA01317` is untested.
 - Using the offline patch in ps-patch-system? Turn its Offline mode off before
   you start the game. Both patch the same part of the game, so they can't run
   together.
@@ -95,15 +99,17 @@ that folder (and `ugc/` next to it) before you update.
 - `http://<ps5-ip>:8077/healthz` shows the payload version and whether the
   game is patched.
 - Payload log: `/data/gt7-server/server.log` on the PS5.
+- The game crashed with CE-108255-1 right after it was patched? Start it again.
+  On 1.670 this happens on some starts; the next start has always worked.
 - Still stuck? [Open an issue](https://theghostonline.dev/theghostonline/GT7-PS5/issues)
   with your firmware and game version.
 
 ## Other firmware and game versions
 
 Each Gran Turismo 7 build needs its own patch table, so a version other than
-01.710.000 won't patch yet. To get yours added, send me two files from your
-dump of it: the decrypted `eboot.bin` and `sce_sys/param.json`. Send them to me
-in a DM on Discord, not in a public channel or an issue.
+01.710.000 or 01.670.000 won't patch yet. To get yours added, send me two files
+from your dump of it: the decrypted `eboot.bin` and `sce_sys/param.json`. Send
+them to me in a DM on Discord, not in a public channel or an issue.
 
 ## Building
 

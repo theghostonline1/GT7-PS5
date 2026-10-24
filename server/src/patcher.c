@@ -193,6 +193,57 @@ static const code_patch_t CODE_1710[] = {
      {0x41, 0xc7, 0x86, 0x44, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90}, "downloader: type1 decided per response"},
 };
 
+// 01.670.000 (EU PPSA01316), decrypted eboot sha1 9788f67a...b4d5894b (ps5-eboot-dump). Same 30 templates.
+static const site_t SITES_1670[] = {
+    {0x4880702, T_STATIC, "championship"}, {0x4880764, T_API, "milestone"},   {0x48807fb, T_API, "save"},
+    {0x48b50ac, T_API, "auth"},            {0x48b5101, T_API, "discover"},    {0x48d0279, T_API, "collection"},
+    {0x48d02cc, T_STATIC, "discover"},     {0x48ea8c7, T_API, "analytics"},   {0x48ea977, T_API, "notice"},
+    {0x4905ce7, T_API, "matching"},        {0x496e490, T_API, "item"},        {0x496e542, T_API, "ugc"},
+    {0x49bdf54, T_API, "championship"},    {0x49bdfbb, T_API, "entitlement"}, {0x49d8292, T_API, "gtnow"},
+    {0x4a0dbd5, T_API, "report"},          {0x4a77d44, T_API, "team_matching"}, {0x4aace7e, T_API, "ranking"},
+    {0x4ac7256, T_STATIC, "entitlement"},  {0x4ac7297, T_API, "file"},        {0x4ac7336, T_STATIC, "server"},
+    {0x4afc9c6, T_API, "event"},       {0x4afca72, T_API, "reward"},
+    {0x4b16b19, T_API, "course_record"},   {0x4b16bc6, T_API, "multiplay"},   {0x4b4c508, T_PORTAL, ""},
+    {0x4b669dc, T_API, "stats"},           {0x4b82bfe, T_API, "activity"},    {0x4b82d68, T_API, "room"},
+    {0x4b82dc3, T_API, "user"},
+};
+
+static const trace_t TRACE_1670[] = {
+    {0x3f43250, 0x56f3d78, "sceNetConnect", 1},
+    {0x3f431f0, 0x56f3d48, "sceNetResolverStartNtoa", 2},
+    {0x3f430f0, 0x56f3cc8, "sceNetResolverStartAton", 0},
+    {0x3f431a0, 0x56f3d20, "sceNetSocket", 0},
+    {0x3f43b10, 0x56f41d8, "sceSslCreateConnection", 0},
+    {0x3f43b40, 0x56f41f0, "sceSslConnect", 0},
+    {0x3f432c0, 0x56f3db0, "sceNetCtlGetNatInfo", 0},
+    {0x3f432f0, 0x56f3dc8, "sceNetCtlGetState", 0},
+    {0x3f432b0, 0x56f3da8, "sceNetCtlGetInfo", 0},
+    {0x3f432e0, 0x56f3dc0, "sceNetCtlRegisterCallback", 0},
+    {0x3f43290, 0x56f3d98, "sceNetCtlGetResult", 0},
+    {0x3f43500, 0x56f3ed0, "sceNpBandwidthTestInitStartUpload", 0},
+    {0x3f43530, 0x56f3ee8, "libSceNpUtility:hqzi1IHdQQQ", 0},
+    {0x3f43510, 0x56f3ed8, "sceNpBandwidthTestAbort", 0},
+    {0x3f43540, 0x56f3ef0, "sceNpBandwidthTestShutdown", 0},
+    {0x3f44410, 0x56f4658, "sceNpGameIntentInitialize", 0},
+    {0x3f43a50, 0x56f4178, "sceSigninDialogOpen", 0},
+    {0x3f44270, 0x56f4588, "sceNpWebApi2CreateRequest", 3},
+    {0x3f44330, 0x56f45e8, "sceNpWebApi2CreateUserContext", 0},
+    {0x3f44230, 0x56f4568, "sceNpWebApi2PushEventCreateFilter", 0},
+    {0x3f442e0, 0x56f45c0, "sceNpWebApi2PushEventCreatePushContext", 0},
+    {0x3f442b0, 0x56f45a8, "sceNpWebApi2PushEventStartPushContextCallback", 0},
+};
+#define NTRACE_1670 (sizeof(TRACE_1670) / sizeof(TRACE_1670[0]))
+
+// The same three changes as 1.710. Login (0x5da4b0) sets the scheme with "mov dword [r14], 4" and rewrites the
+// host from 0x5da5eb; the jump starts after the temporary string is zeroed (0x5da5f3), and r12/r13/r15 are
+// set before it, so nothing else is needed. The downloader's type1 flag is at [rbx+0x12c] in this build.
+static const code_patch_t CODE_1670[] = {
+    {0x5da5b5, 1, {0x04}, {0x03}, "channel scheme wss -> ws"},
+    {0x5da614, 5, {0xe8, 0x57, 0xbc, 0xb7, 0xff}, {0xe9, 0x56, 0x00, 0x00, 0x00}, "channel host = API host"},  // jmp 0x5da66f
+    {0x3ae3631, 13, {0x83, 0xbb, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x85, 0xed, 0x01, 0x00, 0x00},
+     {0xc7, 0x83, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90}, "downloader: type1 decided per response"},
+};
+
 static const build_t g_builds[] = {
     // Text ends at 0x3f0e72c: 6356 bytes of padding (the offline patch uses them for its own code).
     // GOT slots from ps5_dynlib.py.
@@ -205,6 +256,20 @@ static const build_t g_builds[] = {
       0x3f0bc50, 0x3f0bc90, 0x3f0bbd0, 0x3f0bc80, 0x3f0bb70, 0x3f0cac0, 0x3f0cad0, 0x3f0bb10},
      TRACE_1710, NTRACE_1710, 0x7157000, 0x6c0d0e0, 0xb10356, 0, 0, 0, 0xb50570, 0xb4fb10, 0x9a71e0, 0x6c0d380,
      CODE_1710, sizeof(CODE_1710) / sizeof(CODE_1710[0]), 0x6bfc290, 0x6bfc2c8},
+    // Text ends at 0x3f45c9c: 9056 bytes of padding. Bss ends at 0x7118850, so the ring is in the spare tail of
+    // its 16 KiB page, and so is strdata. Fetchers: IdTokenCache/AuthCodeCache fetch -> 0xda94e0/0xe7fd70, which
+    // build the string with str_ctor = std::string(const char*) at 0x1a2e00 (the text is NUL-terminated).
+    // Cache TTL branch in CacheBase::get (0x5d8f50); issuer read by the portal request builder (0xff86e0). The
+    // channel key globals are {?, begin, end, cap, mask[32]} here: +8 gives the 1.710 layout.
+    {"01.670.000", SITES_1670, sizeof(SITES_1670) / sizeof(SITES_1670[0]), 0x3f45ca0,
+     {0x56f3eb0, 0x56f3e48, 0x56f3e40, 0x56f3e88, 0x56f3e58, 0x56f3e50, 0x56f3dd0, 0x56f3df0, 0x56f3e00, 0x56f3de8,
+      0x56f3e90, 0x56f3e80, 0x56f3ec8, 0x56f3e30, 0x56f3e98, 0x56f3e60, 0x56f3eb8, 0x56f3de0,
+      0x56f3ea0, 0x56f3e38, 0x56f3e78, 0x56f3e70, 0x56f3ea8, 0x56f45c8, 0x56f4548, 0x56f3df8},
+     {0x3f434c0, 0x3f433f0, 0x3f433e0, 0x3f43470, 0x3f43410, 0x3f43400, 0x3f43300, 0x3f43340, 0x3f43360, 0x3f43330,
+      0x3f43480, 0x3f43460, 0x3f434f0, 0x3f433c0, 0x3f43490, 0x3f43420, 0x3f434d0, 0x3f43320,
+      0x3f434a0, 0x3f433d0, 0x3f43450, 0x3f43440, 0x3f434b0, 0x3f442f0, 0x3f441f0, 0x3f43350},
+     TRACE_1670, NTRACE_1670, 0x711b000, 0x6bce270, 0x5d8fe5, 0, 0, 0, 0xda94e0, 0xe7fd70, 0x1a2e00, 0x711a000,
+     CODE_1670, sizeof(CODE_1670) / sizeof(CODE_1670[0]), 0x6bc80f0, 0x6bc8130},
 };
 #define NBUILDS (sizeof(g_builds) / sizeof(g_builds[0]))
 
@@ -299,9 +364,14 @@ static int mem_read(pid_t pid, intptr_t addr, void *buf, size_t n) {
   return kernel_proc_copyout(pid, addr, buf, n) == 0 ? 0 : -1;
 }
 
+// Compared in chunks, so writes longer than the buffer (the id-token text) are verified too.
 static bool mem_equals(pid_t pid, intptr_t addr, const void *want, size_t n) {
   char got[128];
-  return n <= sizeof(got) && mem_read(pid, addr, got, n) == 0 && !memcmp(got, want, n);
+  for (size_t at = 0; at < n; at += sizeof(got)) {
+    size_t k = n - at < sizeof(got) ? n - at : sizeof(got);
+    if (mem_read(pid, addr + (intptr_t)at, got, k) || memcmp(got, (const char *)want + at, k)) return false;
+  }
+  return true;
 }
 
 // Debugger write first (copy-on-write into read-only pages); if it did not take, open the page up
@@ -909,10 +979,11 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
 
   // The auth-token cache (b102c0) returns the first (empty) id token for its whole TTL. Forcing its
   // TTL branch (jae -> jmp) makes every read refetch, so the sign-in read runs our hooked GetIdTokenV3.
+  // Only the opcode changes; the displacement differs per build (1.710: +8, 1.670: +0xf).
   if (b->cache_jae) {
-    uint8_t cur[2], want[2] = {0xEB, 0x08};
-    if (mem_read(pid, base + b->cache_jae, cur, 2) == 0 && memcmp(cur, want, 2) && cur[0] == 0x73 && cur[1] == 0x08) {
-      if (code_write(pid, base + b->cache_jae, want, 2) == 0) LOGI("patcher: auth-token cache set to always refetch");
+    uint8_t cur[2], jmp = 0xEB;
+    if (mem_read(pid, base + b->cache_jae, cur, 2) == 0 && cur[0] == 0x73) {
+      if (code_write(pid, base + b->cache_jae, &jmp, 1) == 0) LOGI("patcher: auth-token cache set to always refetch");
     }
   }
   // sign_in reads the id-token and auth-code strings from the PSN auth cache; offline they come back
@@ -1096,7 +1167,7 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out, const build_t **b
       int idx = detect_build(pid, base);
       if (idx == -1) continue;
       if (idx == -2) {
-        LOGE("patcher: this GT7 eboot is not a supported build (only 01.710.000), nothing was patched");
+        LOGE("patcher: this GT7 eboot is not a supported build (01.710.000 or 01.670.000), nothing was patched");
         notify("GT7 local server: unsupported game version, not patched");
         set_status("pid %d: unknown game build, not patched", pid);
         return PATCH_WRONG_BUILD;
