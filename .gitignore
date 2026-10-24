@@ -1,0 +1,8 @@
+server/build/
+server/*.elf
+dist/
+.DS_Store
+# drafts for Reddit and other posts never go in the repo
+*REDDIT*
+*reddit*
+*Reddit*
