@@ -215,16 +215,92 @@ static void h_sport_profile(http_req_t *req, http_res_t *res) {
                     "sportsmanship_rating", 0, "dr_point", 0, "sr_point", 0, "race_count", 0));
 }
 
+// stats/get: the profile page's numbers. Every group is required and every number in it too; zeros
+// until the server keeps stats. social holds a {liked,open,shared}_count per kind of shared item, and
+// user is a sport user (a common/user plus the ratings).
+static void h_stats(http_req_t *req, http_res_t *res) {
+  const player_t *p = player();
+  json_t         *social = json_pack("{s:i, s:i, s:i}", "followers", 0, "followings", 0, "friends", 0);
+  static const char *const KINDS[] = {"car_style", "decal", "helmet", "photo", "replay", "suit"};
+  for (size_t i = 0; i < sizeof(KINDS) / sizeof(KINDS[0]); i++)
+    json_object_set_new(social, KINDS[i],
+                        json_pack("{s:i, s:i, s:i}", "liked_count", 0, "open_count", 0, "shared_count", 0));
+  json_t *user = json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:i, s:i, s:i, s:b}", "user_id", p->user_id,
+                           "np_account_id", p->account_str, "np_online_id", p->online_id, "nick_name", p->online_id,
+                           "country_code", p->country, "driver_rating", 0, "sportsmanship_rating", 0, "dr_point", 0,
+                           "sr_point", 0, "is_star_player", 0);
+  ok(res, json_pack("{s:{s:i, s:i, s:i, s:i, s:i}, s:{s:i, s:i, s:i, s:i}, s:{s:i, s:i, s:i}, s:{s:i, s:i, s:i},"
+                    " s:i, s:{s:i, s:i, s:i}, s:{}, s:{s:i, s:i, s:i, s:s, s:i}, s:o,"
+                    " s:{s:i, s:i, s:i, s:i, s:i}, s:o}",
+                    "car_life", "buy_car_count", 0, "buy_car_credit_amount", 0, "car_dictionary_progress", 0,
+                    "customize_credit_amount", 0, "tuning_credit_amount", 0,
+                    "driving", "average_fuel_consumption", 0, "driving_distance", 0, "driving_time", 0,
+                    "total_fuel_consumption", 0,
+                    "game_play", "credit_amount", 0, "photo_count", 0, "play_time", 0,
+                    "gt_world", "circuit_experience_progress", 0, "drift_point", 0, "episode_progress", 0,
+                    "login_day_count", 0,
+                    "medal", "bronze", 0, "gold", 0, "silver", 0,
+                    "other",
+                    "profile", "driver_level", 0, "exp", 0, "license", 0, "ride_car_id", "", "badge", 0,
+                    "social", social,
+                    "sports_mode", "clean_race_count", 0, "fastest_lap_count", 0, "pole_position_count", 0,
+                    "race_count", 0, "win_count", 0,
+                    "user", user));
+}
+
+// item/get_item: a common/item (the like, share and comment counts of one shared thing).
+static void h_item(http_req_t *req, http_res_t *res) {
+  json_t     *body = json_loadb(req->body, req->body_len, 0, NULL);
+  const char *id = json_string_value(json_object_get(body, "item_id"));
+  ok(res, json_pack("{s:s, s:i, s:i, s:b, s:i, s:b}", "id", id ? id : "", "comment_count", 0, "like_count", 0,
+                    "liked", 0, "share_count", 0, "shared", 0));
+  json_decref(body);
+}
+
 // Results with nothing in them yet, each one the smallest value the game's parser accepts (arrays where
 // the result is a list). Every route not listed here gets {"result":{}}.
+// A page is {"list": [...], "total": n}, and total is required. The friend lists answer for both result
+// classes the game has for them (users[] and user_profiles[]).
 typedef struct {
   const char *path;
   const char *result;
 } empty_t;
 
+#define PAGE  "{\"list\":[],\"total\":0}"
+#define USERS "{\"users\":[],\"user_profiles\":[]}"
+
 static const empty_t EMPTY[] = {
     {"/user/get_extended_user_info", "{\"nick_name_changes_left\":0}"},
-    {"/user/search_user", "{\"list\":[],\"total\":0}"},
+    {"/user/search_user", PAGE},
+    {"/user/search_user_profile", "{\"list\":[],\"total\":0,\"user_profiles\":[]}"},
+    {"/user/get_friend", USERS},
+    {"/user/get_follower", USERS},
+    {"/user/get_following", USERS},
+    {"/user/get_blocking", USERS},
+    {"/user/check_friend", "false"},
+    {"/user/check_blocking", "false"},
+    {"/user/check_following_user", "false"},
+    {"/user/get_sport_users", "[]"},
+    // Showcase
+    {"/ugc/get_list", PAGE},
+    {"/ugc/get_list_by_ids", "[]"},
+    {"/ugc/inspect", "[]"},
+    {"/discover/get_selection", PAGE},
+    {"/discover/get_following", PAGE},
+    {"/discover/search_ugc", PAGE},
+    {"/discover/search_replay", PAGE},
+    {"/discover/get_hot_users", "[]"},
+    {"/discover/get_hot_keywords", "[]"},
+    {"/discover/get_ugc_hot_keywords", "[]"},
+    {"/collection/get_list", PAGE},
+    {"/collection/get_id_list", "[]"},
+    {"/item/get_acted_friends", "{\"like_friends\":[],\"share_friends\":[]}"},
+    {"/item/get_liked_users", PAGE},
+    {"/item/get_shared_users", PAGE},
+    {"/activity/news_feed", "[]"},
+    {"/activity/get_list", "[]"},
+    {"/notice/get_list", "[]"},
+    {"/stats/get_sport_race", "[]"},
     {"/reward/get_list", "{\"rewards\":[],\"has_more\":false}"},
     {"/entitlement/get_reward_list", "{\"rewards\":[],\"has_more\":false}"},
     {"/entitlement/get_list", "[]"},
@@ -265,6 +341,8 @@ static const route_t ROUTES[] = {
     {"/user/get_user_profile", h_user_profile},
     {"/user/get_user_profile_by_user_id", h_user_profile},
     {"/user/get_sport_profile", h_sport_profile},
+    {"/stats/get", h_stats},
+    {"/item/get_item", h_item},
 };
 
 void api_handle(http_req_t *req, http_res_t *res) {

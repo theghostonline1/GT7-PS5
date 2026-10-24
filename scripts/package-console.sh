@@ -26,7 +26,7 @@ fi
 tmp="$(mktemp -d)"
 out="$tmp/$NAME"
 mkdir -p "$out"
-git -C "$ROOT" ls-files -z -- LICENSE README.md .gitignore scripts/package-console.sh server/Makefile server/src |
+git -C "$ROOT" ls-files -z -- LICENSE README.md .gitignore scripts/package-console.sh server/Makefile server/src server/content |
   (cd "$ROOT" && xargs -0 tar cf -) | (cd "$out" && tar xf -)
 find "$tmp" -name .DS_Store -delete
 rm -f "$DIST/$NAME.zip"

@@ -12,7 +12,8 @@
 // The cars come from the first of these that exists:
 //   <data_dir>/shop_catalog.json                 your own list (same format as either file below)
 //   /data/gt7offline/shop_catalog_1710.json      written by the GT7 offline patch for ps-patch-system
-// With neither, the lists are empty (the dealerships open, with nothing for sale).
+// A dealer or trade-in list that is missing or empty there comes from the built-in file (content.c),
+// so the dealerships have stock with or without the offline patch.
 //
 // A catalog can hold more cars than a dealer shows, and a car can have "_variants" (the same car
 // with other mileage or paint). Each day picks its own set and variants, the same all day long.
@@ -42,8 +43,35 @@ static json_t *load_catalog(char *from, size_t n) {
     if (c || err.line > 0) LOGW("delivery: %s is not a JSON object (%s), skipped", paths[i], err.text);
     json_decref(c);
   }
-  snprintf(from, n, "no catalog");
+  snprintf(from, n, "the built-in list");
   return NULL;
+}
+
+// The built-in dealership file, parsed for each request like the catalog (no shared state between
+// connections).
+static json_t *load_builtin(void) {
+  json_error_t err;
+  json_t      *doc = json_loads(content_shop_info, 0, &err);
+  if (!json_is_object(doc)) LOGE("delivery: the built-in dealership file does not parse (%s)", err.text);
+  return doc;
+}
+
+// A dealer's cars: the catalog's, or the built-in file's when the catalog has none.
+static json_t *dealer_cars(json_t *catalog, json_t *builtin, const char *dealer) {
+  json_t *cars = json_object_get(json_object_get(json_object_get(catalog, dealer), "online_car_shop"), "cars");
+  if (json_array_size(cars)) return cars;
+  return json_object_get(json_object_get(json_object_get(builtin, dealer), "online_car_shop"), "cars");
+}
+
+// Trade-in prices, kept as trade_in.trade_in.cars like the game's own shop_info.
+static json_t *trade_in_cars(json_t *catalog, json_t *builtin) {
+  json_t *cars = json_object_get(json_object_get(json_object_get(catalog, "trade_in"), "trade_in"), "cars");
+  if (json_array_size(cars)) return cars;
+  return json_object_get(json_object_get(json_object_get(builtin, "trade_in"), "trade_in"), "cars");
+}
+
+static json_t *array_or_empty(json_t *a) {
+  return json_is_array(a) ? json_incref(a) : json_array();
 }
 
 static uint64_t next(uint64_t *s) {  // xorshift64*
@@ -54,8 +82,7 @@ static uint64_t next(uint64_t *s) {  // xorshift64*
 }
 
 // Up to `keep` of the dealer's cars, in catalog order, each with one of its variants.
-static json_t *pick_cars(json_t *catalog, const char *dealer, size_t keep, uint64_t *seed) {
-  json_t *cars = json_object_get(json_object_get(json_object_get(catalog, dealer), "online_car_shop"), "cars");
+static json_t *pick_cars(json_t *cars, size_t keep, uint64_t *seed) {
   json_t *out = json_array();
   size_t  n = json_array_size(cars);
   if (!n) return out;
@@ -89,22 +116,22 @@ static json_t *pick_cars(json_t *catalog, const char *dealer, size_t keep, uint6
 }
 
 static json_t *shop_info(const char *date, char *from, size_t n) {
-  json_t *catalog = load_catalog(from, n);
+  json_t *catalog = load_catalog(from, n), *builtin = load_builtin();
   uint8_t h[20];
   sha1(date, strlen(date), h);
   uint64_t seed;
   memcpy(&seed, h, sizeof(seed));
   seed |= 1;
-  json_t *trade = json_object_get(json_object_get(catalog, "trade_in"), "trade_in");
-  json_t *bc = json_object_get(json_object_get(json_object_get(catalog, "brand_central_dealer"), "online_car_shop"), "cars");
+  json_t *legend = pick_cars(dealer_cars(catalog, builtin, "legend_car_dealer"), LEGEND_PER_DAY, &seed);
+  json_t *used = pick_cars(dealer_cars(catalog, builtin, "used_car_dealer"), USED_PER_DAY, &seed);
   json_t *doc = json_pack("{s:{s:{s:o}, s:s}, s:{s:{s:o}}, s:{s:{s:o}}, s:{s:{s:o}}}",
                           "brand_central_dealer", "online_car_shop", "cars",
-                          json_is_array(bc) ? json_incref(bc) : json_array(), "date", date, "trade_in", "trade_in",
-                          "cars", json_is_array(trade) ? json_incref(trade) : json_array(),
-                          "legend_car_dealer", "online_car_shop", "cars",
-                          pick_cars(catalog, "legend_car_dealer", LEGEND_PER_DAY, &seed), "used_car_dealer",
-                          "online_car_shop", "cars", pick_cars(catalog, "used_car_dealer", USED_PER_DAY, &seed));
+                          array_or_empty(dealer_cars(catalog, builtin, "brand_central_dealer")), "date", date,
+                          "trade_in", "trade_in", "cars", array_or_empty(trade_in_cars(catalog, builtin)),
+                          "legend_car_dealer", "online_car_shop", "cars", legend, "used_car_dealer",
+                          "online_car_shop", "cars", used);
   json_decref(catalog);
+  json_decref(builtin);
   return doc;
 }
 
@@ -184,10 +211,10 @@ void delivery_handle(const char *file, http_req_t *req, http_res_t *res) {
   json_t *doc = NULL;
   if (sscanf(file, "trade_in/%8[0-9].json", date) == 1 && strlen(date) == 8) {
     char    from[600];
-    json_t *catalog = load_catalog(from, sizeof(from));
-    json_t *cars = json_object_get(json_object_get(json_object_get(catalog, "trade_in"), "trade_in"), "cars");
-    doc = json_pack("{s:{s:o}}", "trade_in", "cars", json_is_array(cars) ? json_incref(cars) : json_array());
+    json_t *catalog = load_catalog(from, sizeof(from)), *builtin = load_builtin();
+    doc = json_pack("{s:{s:o}}", "trade_in", "cars", array_or_empty(trade_in_cars(catalog, builtin)));
     json_decref(catalog);
+    json_decref(builtin);
   } else if (sscanf(file, "hotevents/%8[0-9].json", date) == 1 && strlen(date) == 8) doc = hotevents(date);
   else if (!strcmp(file, "seasonalcc/schedule.json")) doc = json_array();
   if (doc) send_json(req, res, doc);

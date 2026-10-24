@@ -5,8 +5,8 @@
 Gran Turismo 7 (`PPSA01316`) online on a jailbroken PS5, with no PC needed.
 One payload patches the game and runs the online side on the console itself.
 
-This is the first release. You get signed in, your career saves to the PS5
-and the online menus work. Multiplayer is coming soon, it's a work in progress.
+You get signed in, your career saves to the PS5 and the online menus work.
+Multiplayer is coming soon, it's a work in progress.
 
 ## What works
 
@@ -16,8 +16,7 @@ Tested on a PS5 on firmware 13.60 with game version 1.710 (EU):
 - Online career: progress saves to the PS5 and is still there after you
   restart the game
 - News loads
-- Used car and legend car dealerships, when you have the offline patch's car
-  list (see [Dealerships](#dealerships))
+- Used car and legend car dealerships (see [Dealerships](#dealerships))
 - Runs with the PC switched off
 
 ## What doesn't work yet
@@ -27,6 +26,7 @@ Tested on a PS5 on firmware 13.60 with game version 1.710 (EU):
 - Weekly challenges are empty. They come from Polyphony's servers, which
   turn the console away.
 - Leaderboards and friends are empty, you're the only player on your server.
+- Showcase is empty. Sharing your own stuff isn't in yet.
 - Your offline patch career doesn't carry over. Online starts a fresh career.
 
 ## How it works
@@ -50,7 +50,7 @@ every request itself. Nothing on disk is changed.
 
 ## Install
 
-Grab `gt7-server-0.1.0.elf` from the [latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
+Grab `gt7-server-0.1.1.elf` from the [latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
 
 1. **Back up your saves.** Copy your GT7 save data somewhere safe first.
 2. **Load the payload.** Load it with Payload Manager, or send it to an elfldr
@@ -64,13 +64,13 @@ No config file is needed.
 
 ## Dealerships
 
-The used car and legend car dealers need a car list. The payload uses the one
-the offline patch for ps-patch-system writes, `/data/gt7offline/shop_catalog_1710.json`,
-so if you've played with that patch you already have it. You can also put your
-own list (same format) in `/data/gt7-server/shop_catalog.json`, that one wins.
-Each day the dealers show a different set of cars from the list.
+The used car and legend car dealers work out of the box. The payload has the
+game's own dealer list from October 2026 built in, with every car in stock.
 
-Without a list the dealers open with nothing for sale.
+If you've played with the offline patch for ps-patch-system, its bigger list
+(`/data/gt7offline/shop_catalog_1710.json`) is used instead. You can also put
+your own list (same format) in `/data/gt7-server/shop_catalog.json`, that one
+wins. Each day the dealers show a different mix of cars from the list.
 
 ## Your save
 
@@ -116,4 +116,5 @@ AGPL-3.0, see [LICENSE](LICENSE). The full source code of the payload is
 ## Disclaimer
 
 A preservation project for people who own the game. Not affiliated with
-Polyphony Digital or Sony. No game files are included.
+Polyphony Digital or Sony. No game files are included, apart from the
+dealership list the payload has built in.

@@ -9,7 +9,7 @@
 #include <jansson.h>
 
 #define HS_NAME    "gt7-server"
-#define HS_VERSION "0.1.0"
+#define HS_VERSION "0.1.1"
 
 #ifdef __PROSPERO__
 #define HS_DEFAULT_CONFIG "/data/gt7-server/config.ini"
@@ -130,6 +130,8 @@ void api_traffic_note(const char *fmt, ...) __attribute__((format(printf, 1, 2))
 // ---------------------------------------------------------------- delivery.c
 // static_file_uri + delivery/data/<file>: dealership stock, schedules, files from <data_dir>/content.
 void delivery_handle(const char *file, http_req_t *req, http_res_t *res);
+// ---------------------------------------------------------------- content.c
+extern const char content_shop_info[];  // built-in dealership file (JSON, NUL-terminated)
 
 // ---------------------------------------------------------------- channel.c
 // Serves the game's push-channel WebSocket on an upgraded connection (pre: bytes already read past the
