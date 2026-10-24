@@ -19,7 +19,7 @@
 #include "hs.h"
 
 #define HEADER_LIMIT    (64 * 1024)
-#define BODY_LIMIT      (16 * 1024 * 1024)
+#define BODY_LIMIT      (64 * 1024 * 1024)  // Showcase uploads (replays) are the biggest bodies
 #define MAX_CONNECTIONS 64
 #define IO_TIMEOUT_S    60
 

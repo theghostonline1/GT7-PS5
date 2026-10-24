@@ -19,6 +19,8 @@ Tested on a PS5 on firmware 13.60 with game version 1.710 (EU):
 - Used car and legend car dealerships (see [Dealerships](#dealerships))
 - Runs with the PC switched off
 
+New in 0.1.2, not tested on a console yet: the [Showcase](#showcase).
+
 ## What doesn't work yet
 
 - Multiplayer: lobbies, Sport mode and races with other people. Coming soon,
@@ -26,7 +28,7 @@ Tested on a PS5 on firmware 13.60 with game version 1.710 (EU):
 - Weekly challenges are empty. They come from Polyphony's servers, which
   turn the console away.
 - Leaderboards and friends are empty, you're the only player on your server.
-- Showcase is empty. Sharing your own stuff isn't in yet.
+- The Showcase only has what you share yourself, it's your own server.
 - Your offline patch career doesn't carry over. Online starts a fresh career.
 
 ## How it works
@@ -50,7 +52,7 @@ every request itself. Nothing on disk is changed.
 
 ## Install
 
-Grab `gt7-server-0.1.1.elf` from the [latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
+Grab `gt7-server-0.1.2.elf` from the [latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
 
 1. **Back up your saves.** Copy your GT7 save data somewhere safe first.
 2. **Load the payload.** Load it with Payload Manager, or send it to an elfldr
@@ -72,10 +74,21 @@ If you've played with the offline patch for ps-patch-system, its bigger list
 your own list (same format) in `/data/gt7-server/shop_catalog.json`, that one
 wins. Each day the dealers show a different mix of cars from the list.
 
+## Showcase
+
+Share a livery, decal, helmet, suit, photo or replay like you normally would
+and it shows up in the Showcase: Recent, Trending, search, your own library
+and favorites. Likes work too. Everything you share stays on the PS5 in
+`/data/gt7-server/ugc/`.
+
+This part is new and hasn't been tested on a console yet. If sharing fails,
+[open an issue](https://theghostonline.dev/theghostonline/GT7-PS5/issues) with
+`/data/gt7-server/server.log` attached.
+
 ## Your save
 
 Your online career is saved on the PS5 in `/data/gt7-server/save/`. Back up
-that folder before you update.
+that folder (and `ugc/` next to it) before you update.
 
 ## Troubleshooting
 

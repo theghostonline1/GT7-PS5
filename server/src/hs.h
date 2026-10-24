@@ -9,7 +9,7 @@
 #include <jansson.h>
 
 #define HS_NAME    "gt7-server"
-#define HS_VERSION "0.1.1"
+#define HS_VERSION "0.1.2"
 
 #ifdef __PROSPERO__
 #define HS_DEFAULT_CONFIG "/data/gt7-server/config.ini"
@@ -126,6 +126,15 @@ int  api_init(void);
 void api_handle(http_req_t *req, http_res_t *res);
 void api_status(char *out, size_t n);
 void api_traffic_note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));  // one line in traffic.log
+json_t     *api_user_json(void);  // the local player as a common/user
+const char *api_user_id(void);
+const char *api_online_id(void);
+const char *api_account_id(void);
+// ---------------------------------------------------------------- ugc.c
+// The Showcase (ugc, discover, collection, item, file/get_upload_url, uploads and UGC files). false: not
+// one of its routes.
+bool ugc_handle(http_req_t *req, http_res_t *res);
+void ugc_social_counts(json_t *social);  // stats/get social counts of what the player has shared
 
 // ---------------------------------------------------------------- delivery.c
 // static_file_uri + delivery/data/<file>: dealership stock, schedules, files from <data_dir>/content.

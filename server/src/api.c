@@ -44,7 +44,9 @@ static void traffic(const http_req_t *req, int status, const char *resp, size_t 
       else
         fprintf(f, "  %s: %s\n", req->headers[i].name, v);
     }
-    if (req->body_len) {
+    if (req->body_len && (str_iprefix(req->path, "/ugc_upload/") || memchr(req->body, 0, req->body_len))) {
+      fprintf(f, "  > [%zu bytes binary]\n", req->body_len);
+    } else if (req->body_len) {
       size_t n = req->body_len > 8192 ? 8192 : req->body_len;
       fprintf(f, "  > %.*s%s\n", (int)n, req->body, req->body_len > n ? " [...]" : "");
     }
@@ -135,6 +137,17 @@ static json_t *token_json(const player_t *p) {
                    "token_type", "Bearer", "expires_in", 86400, "refresh_token_expires_in", 2592000);
 }
 
+json_t *api_user_json(void) {
+  const player_t *p = player();
+  return json_pack("{s:s, s:s, s:s, s:s, s:s, s:b}", "user_id", p->user_id, "np_account_id", p->account_str,
+                   "np_online_id", p->online_id, "nick_name", p->online_id, "country_code", p->country,
+                   "is_valid_user", 1);
+}
+
+const char *api_user_id(void) { return player()->user_id; }
+const char *api_online_id(void) { return player()->online_id; }
+const char *api_account_id(void) { return player()->account_str; }
+
 static void ok(http_res_t *res, json_t *result) {
   http_res_json(res, 200, json_pack("{s:o}", "result", result));
 }
@@ -216,8 +229,8 @@ static void h_sport_profile(http_req_t *req, http_res_t *res) {
 }
 
 // stats/get: the profile page's numbers. Every group is required and every number in it too; zeros
-// until the server keeps stats. social holds a {liked,open,shared}_count per kind of shared item, and
-// user is a sport user (a common/user plus the ratings).
+// until the server keeps stats, apart from social: a {liked,open,shared}_count per kind of thing you've
+// shared to the Showcase (ugc.c). user is a sport user (a common/user plus the ratings).
 static void h_stats(http_req_t *req, http_res_t *res) {
   const player_t *p = player();
   json_t         *social = json_pack("{s:i, s:i, s:i}", "followers", 0, "followings", 0, "friends", 0);
@@ -225,6 +238,7 @@ static void h_stats(http_req_t *req, http_res_t *res) {
   for (size_t i = 0; i < sizeof(KINDS) / sizeof(KINDS[0]); i++)
     json_object_set_new(social, KINDS[i],
                         json_pack("{s:i, s:i, s:i}", "liked_count", 0, "open_count", 0, "shared_count", 0));
+  ugc_social_counts(social);
   json_t *user = json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:i, s:i, s:i, s:b}", "user_id", p->user_id,
                            "np_account_id", p->account_str, "np_online_id", p->online_id, "nick_name", p->online_id,
                            "country_code", p->country, "driver_rating", 0, "sportsmanship_rating", 0, "dr_point", 0,
@@ -246,15 +260,6 @@ static void h_stats(http_req_t *req, http_res_t *res) {
                     "sports_mode", "clean_race_count", 0, "fastest_lap_count", 0, "pole_position_count", 0,
                     "race_count", 0, "win_count", 0,
                     "user", user));
-}
-
-// item/get_item: a common/item (the like, share and comment counts of one shared thing).
-static void h_item(http_req_t *req, http_res_t *res) {
-  json_t     *body = json_loadb(req->body, req->body_len, 0, NULL);
-  const char *id = json_string_value(json_object_get(body, "item_id"));
-  ok(res, json_pack("{s:s, s:i, s:i, s:b, s:i, s:b}", "id", id ? id : "", "comment_count", 0, "like_count", 0,
-                    "liked", 0, "share_count", 0, "shared", 0));
-  json_decref(body);
 }
 
 // Results with nothing in them yet, each one the smallest value the game's parser accepts (arrays where
@@ -281,22 +286,6 @@ static const empty_t EMPTY[] = {
     {"/user/check_blocking", "false"},
     {"/user/check_following_user", "false"},
     {"/user/get_sport_users", "[]"},
-    // Showcase
-    {"/ugc/get_list", PAGE},
-    {"/ugc/get_list_by_ids", "[]"},
-    {"/ugc/inspect", "[]"},
-    {"/discover/get_selection", PAGE},
-    {"/discover/get_following", PAGE},
-    {"/discover/search_ugc", PAGE},
-    {"/discover/search_replay", PAGE},
-    {"/discover/get_hot_users", "[]"},
-    {"/discover/get_hot_keywords", "[]"},
-    {"/discover/get_ugc_hot_keywords", "[]"},
-    {"/collection/get_list", PAGE},
-    {"/collection/get_id_list", "[]"},
-    {"/item/get_acted_friends", "{\"like_friends\":[],\"share_friends\":[]}"},
-    {"/item/get_liked_users", PAGE},
-    {"/item/get_shared_users", PAGE},
     {"/activity/news_feed", "[]"},
     {"/activity/get_list", "[]"},
     {"/notice/get_list", "[]"},
@@ -315,7 +304,6 @@ static const empty_t EMPTY[] = {
     {"/ranking/get_list_friend", "[]"},
     {"/ranking/get_record_count", "{\"count\":0}"},
     {"/milestone/get", "[]"},
-    {"/item/get_comment_list", "[]"},
     {"/notice/exists", "false"},
 };
 
@@ -342,7 +330,6 @@ static const route_t ROUTES[] = {
     {"/user/get_user_profile_by_user_id", h_user_profile},
     {"/user/get_sport_profile", h_sport_profile},
     {"/stats/get", h_stats},
-    {"/item/get_item", h_item},
 };
 
 void api_handle(http_req_t *req, http_res_t *res) {
@@ -351,7 +338,8 @@ void api_handle(http_req_t *req, http_res_t *res) {
   for (size_t i = 0; i < sizeof(ROUTES) / sizeof(ROUTES[0]); i++)
     if (str_ieq(req->path, ROUTES[i].path)) fn = ROUTES[i].fn;
   if (fn) fn(req, res);
-  else if (str_iprefix(req->path, "/save_file/")) save_download(player()->user_id, req, res);
+  else if (ugc_handle(req, res)) {
+  } else if (str_iprefix(req->path, "/save_file/")) save_download(player()->user_id, req, res);
   else if (str_iprefix(req->path, "/static/delivery/data/"))
     delivery_handle(req->path + strlen("/static/delivery/data/"), req, res);
   else if (str_iprefix(req->path, "/asset/") || str_iprefix(req->path, "/static/")) h_file(req, res);

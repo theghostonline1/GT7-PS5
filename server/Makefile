@@ -14,7 +14,7 @@ export LLVM_CONFIG
 ELF  := gt7-server.elf
 HOST := build/gt7-server-host
 
-SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/api.c src/app.c src/patcher.c src/channel.c src/crypto.c src/save.c src/delivery.c src/content.c
+SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/api.c src/app.c src/patcher.c src/channel.c src/crypto.c src/save.c src/delivery.c src/content.c src/ugc.c
 DEPS := $(SRCS) src/hs.h src/x86stub.h content/shop_info.json
 
 CFLAGS ?= -O2 -g
