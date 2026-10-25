@@ -1,6 +1,6 @@
 # Gran Turismo 7 PS5 Online
 
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support_this_project-8466FF?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/theghostonline) [![Ko-fi](https://img.shields.io/badge/Ko--fi-8466FF?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/theghostonline) [![Discord](https://img.shields.io/badge/Discord-%23gran--turismo--7-8466FF?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/PU9Er858Qp)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support_this_project-8466FF?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/theghostonline) [![Ko-fi](https://img.shields.io/badge/Ko--fi-8466FF?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/theghostonline) [![Discord](https://img.shields.io/badge/Discord-%23gran--turismo--7-8466FF?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/hwn2TdJQgK)
 
 Gran Turismo 7 (`PPSA01316`) online on a jailbroken PS5, with no PC needed.
 One payload patches the game and runs the online side on the console itself.
@@ -119,7 +119,7 @@ If it brought your Gran Turismo 7 online, you can buy me a coffee.
 <a href="https://buymeacoffee.com/theghostonline"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" height="50"></a> <a href="https://ko-fi.com/theghostonline"><img src="https://theghostonline.dev/assets/img/kofi-button.png" alt="Support on Ko-fi" height="50"></a>
 
 Can't donate? A star or a bug report with your firmware and game version helps too.
-Every release gets posted on Discord, and it's the quickest place to get help: [#gran-turismo-7](https://discord.gg/PU9Er858Qp).
+Every release gets posted on Discord, and it's the quickest place to get help: [#gran-turismo-7](https://discord.gg/hwn2TdJQgK).
 
 ## License
 
