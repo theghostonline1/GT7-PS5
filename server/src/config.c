@@ -71,6 +71,9 @@ static int apply(const char *k, const char *v) {
   else if (!strcmp(k, "psn_account_id")) COPY(psn_account_id);
   else if (!strcmp(k, "psn_country")) COPY(psn_country);
   else if (!strcmp(k, "content_uri")) COPY(content_uri);
+  else if (!strcmp(k, "mp_host")) COPY(mp_host);
+  else if (!strcmp(k, "mps_address")) COPY(mps_address);
+  else if (!strcmp(k, "mps_port")) return parse_int(k, v, &g_cfg.mps_port, 0, 65535);
   else if (!strcmp(k, "lan_access")) {
     if (str_ieq(v, "health")) g_cfg.lan_full = false;
     else if (str_ieq(v, "full")) g_cfg.lan_full = true;

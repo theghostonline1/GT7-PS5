@@ -2,11 +2,11 @@
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support_this_project-8466FF?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/theghostonline) [![Ko-fi](https://img.shields.io/badge/Ko--fi-8466FF?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/theghostonline) [![Discord](https://img.shields.io/badge/Discord-%23gran--turismo--7-8466FF?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/hwn2TdJQgK)
 
-Gran Turismo 7 (`PPSA01316`) online on a jailbroken PS5, with no PC needed.
+Gran Turismo 7 online on a jailbroken PS5, with no PC needed.
 One payload patches the game and runs the online side on the console itself.
 
 You get signed in, your career saves to the PS5 and the online menus work.
-Multiplayer is coming soon, it's a work in progress.
+Racing other people isn't there yet, multiplayer is a work in progress.
 
 ## What works
 
@@ -17,17 +17,19 @@ Tested on a PS5 on firmware 13.60 with game version 1.710 (EU):
   restart the game
 - News loads
 - Used car and legend car dealerships (see [Dealerships](#dealerships))
+- The Lobby menu opens
 - Runs with the PC switched off
 
 Also tested on firmware 12.40 with game version 1.670 (EU): signs in online,
-the online career saves to the PS5, and the used car dealership loads.
+the online career saves to the PS5, and the used car dealership loads. And a
+tester confirmed the US version (`PPSA01317`, 1.710) on a PS5 Pro on 13.60.
 
-New in 0.1.2, not tested on a console yet: the [Showcase](#showcase).
+Not tested on a console yet: the [Showcase](#showcase).
 
 ## What doesn't work yet
 
-- Multiplayer: lobbies, Sport mode and races with other people. Coming soon,
-  it's a work in progress.
+- Multiplayer: the Lobby opens, but you can't create rooms, join Sport mode
+  or race other people yet. It's a work in progress.
 - Weekly challenges are empty. They come from Polyphony's servers, which
   turn the console away.
 - Leaderboards and friends are empty, you're the only player on your server.
@@ -48,15 +50,15 @@ every request itself. Nothing on disk is changed.
 
 - A jailbroken PS5 that loads payloads (tested with Payload Manager 0.6.1 on 13.60,
   and with elfldr on 12.40)
-- Gran Turismo 7 `PPSA01316` (EU), version 01.710.000 or 01.670.000. The US
-  version `PPSA01317` is untested.
+- Gran Turismo 7 version 01.710.000 (EU `PPSA01316` or US `PPSA01317`), or
+  01.670.000 (EU)
 - Using the offline patch in ps-patch-system? Turn its Offline mode off before
   you start the game. Both patch the same part of the game, so they can't run
   together.
 
 ## Install
 
-Grab `gt7-server-0.1.2.elf` from the [latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
+Grab `gt7-server-0.1.3.elf` from the [latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
 
 1. **Back up your saves.** Copy your GT7 save data somewhere safe first.
 2. **Load the payload.** Load it with Payload Manager, or send it to an elfldr

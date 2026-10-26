@@ -75,7 +75,7 @@ enum {
   H_AUTH_CREATE, H_AUTH_CODE, H_AUTH_POLL, H_AUTH_DELETE, H_PREMIUM, H_REACHABILITY,
   H_REQ_CREATE_ASYNC, H_REQ_CREATE, H_REQ_POLL, H_REQ_DELETE, H_PREMIUM_NOTIFY, H_AUTH_TIMEOUT,
   H_REQ_ABORT, H_REACH_CHECK, H_REACH_CB, H_LANGUAGE, H_CHECK_CALLBACK,
-  H_WEBAPI_SEND, H_WEBAPI_READ, H_ID_TOKEN, NHOOKS
+  H_WEBAPI_SEND, H_WEBAPI_READ, H_ID_TOKEN, H_NAT_INFO, NHOOKS
 };
 static const char *const HOOK_NAMES[NHOOKS] = {
     "sceNpGetOnlineId", "sceNpGetAccountIdA", "sceNpGetAccountCountryA", "sceNpGetState", "sceNpHasSignedUp",
@@ -87,7 +87,7 @@ static const char *const HOOK_NAMES[NHOOKS] = {
     // hw5KNqAAels, 3Tcz5bNCfZQ.
     "sceNpAbortRequest", "sceNpCheckNpReachability", "sceNpRegisterNpReachabilityStateCallback",
     "sceNpGetAccountLanguage2", "sceNpCheckCallback", "sceNpWebApi2SendRequest", "sceNpWebApi2ReadData",
-    "sceNpAuthGetIdTokenV3",
+    "sceNpAuthGetIdTokenV3", "sceNetCtlGetNatInfo",
 };
 
 typedef struct {
@@ -155,7 +155,6 @@ static const trace_t TRACE_1710[] = {
     {0x3f0ba10, 0x55dfb78, "sceNetSocket", 0},
     {0x3f0c2a0, 0x55dffc0, "sceSslCreateConnection", 0},
     {0x3f0c2c0, 0x55dffd0, "sceSslConnect", 0},
-    {0x3f0baa0, 0x55dfbc0, "sceNetCtlGetNatInfo", 0},
     {0x3f0ba80, 0x55dfbb0, "sceNetCtlGetState", 0},
     {0x3f0ba90, 0x55dfbb8, "sceNetCtlGetInfo", 0},
     {0x3f0ba50, 0x55dfb98, "sceNetCtlRegisterCallback", 0},
@@ -171,6 +170,16 @@ static const trace_t TRACE_1710[] = {
     {0x3f0cb40, 0x55e0410, "sceNpWebApi2PushEventCreateFilter", 0},
     {0x3f0cb90, 0x55e0438, "sceNpWebApi2PushEventCreatePushContext", 0},
     {0x3f0cbb0, 0x55e0448, "sceNpWebApi2PushEventStartPushContextCallback", 0},
+    {0x3f0cbc0, 0x55e0450, "sceNpSessionSignalingInitialize", 0},
+    {0x3f0cbd0, 0x55e0458, "sceNpSessionSignalingCreateContext2", 0},
+    {0x3f0cbe0, 0x55e0460, "sceNpSessionSignalingRequestPrepare", 0},
+    {0x3f0cc00, 0x55e0470, "sceNpSessionSignalingActivateUser", 0},
+    {0x3f0cc10, 0x55e0478, "sceNpSessionSignalingActivateSession", 2},
+    {0x3f0cc20, 0x55e0480, "sceNpSessionSignalingDeactivate", 0},
+    {0x3f0cc30, 0x55e0488, "sceNpSessionSignalingGetConnectionInfo", 0},
+    {0x3f0cc40, 0x55e0490, "sceNpSessionSignalingGetConnectionStatus", 0},
+    {0x3f0cc50, 0x55e0498, "sceNpSessionSignalingGetConnectionFromPeerAddress2", 0},
+    {0x3f0cc60, 0x55e04a0, "sceNpSessionSignalingGetLocalNetInfo", 0},
 };
 #define NTRACE_1710 (sizeof(TRACE_1710) / sizeof(TRACE_1710[0]))
 #define RING_ENTRIES 64  // 32-byte entries after a 16-byte header
@@ -250,10 +259,10 @@ static const build_t g_builds[] = {
     {"01.710.000", SITES_1710, sizeof(SITES_1710) / sizeof(SITES_1710[0]), 0x3f0e730,
      {0x55dfc70, 0x55dfc68, 0x55dfc78, 0x55dfc30, 0x55dfc48, 0x55dfc38, 0x55dfbc8, 0x55dfbf0, 0x55dfbe8, 0x55dfbd0,
       0x55dfcc0, 0x55dfc50, 0x55dfc90, 0x55dfc88, 0x55dfca8, 0x55dfca0, 0x55dfc80, 0x55dfbe0,
-      0x55dfc98, 0x55dfcb8, 0x55dfc58, 0x55dfcb0, 0x55dfc28, 0x55e03d0, 0x55e03d8, 0x55dfbf8},
+      0x55dfc98, 0x55dfcb8, 0x55dfc58, 0x55dfcb0, 0x55dfc28, 0x55e03d0, 0x55e03d8, 0x55dfbf8, 0x55dfbc0},
      {0x3f0bc00, 0x3f0bbf0, 0x3f0bc10, 0x3f0bb80, 0x3f0bbb0, 0x3f0bb90, 0x3f0bab0, 0x3f0bb00, 0x3f0baf0, 0x3f0bac0,
       0x3f0bca0, 0x3f0bbc0, 0x3f0bc40, 0x3f0bc30, 0x3f0bc70, 0x3f0bc60, 0x3f0bc20, 0x3f0bae0,
-      0x3f0bc50, 0x3f0bc90, 0x3f0bbd0, 0x3f0bc80, 0x3f0bb70, 0x3f0cac0, 0x3f0cad0, 0x3f0bb10},
+      0x3f0bc50, 0x3f0bc90, 0x3f0bbd0, 0x3f0bc80, 0x3f0bb70, 0x3f0cac0, 0x3f0cad0, 0x3f0bb10, 0x3f0baa0},
      TRACE_1710, NTRACE_1710, 0x7157000, 0x6c0d0e0, 0xb10356, 0, 0, 0, 0xb50570, 0xb4fb10, 0x9a71e0, 0x6c0d380,
      CODE_1710, sizeof(CODE_1710) / sizeof(CODE_1710[0]), 0x6bfc290, 0x6bfc2c8},
     // Text ends at 0x3f45c9c: 9056 bytes of padding. Bss ends at 0x7118850, so the ring is in the spare tail of
@@ -459,6 +468,26 @@ static size_t stub_out8(code_t *c, uint8_t value) {
 static size_t stub_premium(code_t *c) {
   size_t at = align16(c);
   E(0xC6, 0x02, 0x01, 0x31, 0xC0, 0xC3);
+  return at;
+}
+
+// sceNetCtlGetNatInfo(SceNetCtlNatInfo *info {size, stunStatus, natType, mappedAddr}): the console's NAT check
+// asks PSN's STUN servers, which can't be reached here, so the lobby says "NAT Unknown" and won't let anyone
+// join. Call the real one through the GOT slot (left alone, only the PLT entry jumps here) and, unless its
+// STUN check worked, report STUN ok (2) and NAT type 2.
+static size_t stub_nat_info(code_t *c, intptr_t got) {
+  size_t at = align16(c);
+  E(0x53, 0x48, 0x89, 0xFB);  // push rbx; mov rbx, rdi
+  E(0x48, 0xB8);
+  e64(c, (uint64_t)got);
+  E(0xFF, 0x10);                      // call [rax]
+  E(0x85, 0xC0, 0x78, 0x06);          // test eax, eax; js fix
+  E(0x83, 0x7B, 0x04, 0x02);          // cmp dword [rbx+4], 2
+  E(0x74, 0x10);                      // je done
+  E(0xC7, 0x43, 0x04, 2, 0, 0, 0);    // fix: mov dword [rbx+4], 2 (stun ok)
+  E(0xC7, 0x43, 0x08, 2, 0, 0, 0);    // mov dword [rbx+8], 2 (NAT type 2)
+  E(0x31, 0xC0);                      // xor eax, eax
+  E(0x5B, 0xC3);                      // done: pop rbx; ret
   return at;
 }
 
@@ -869,6 +898,8 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
     char lang[6] = {0};
     snprintf(lang, sizeof(lang), "%s", g_cfg.psn_language);
     stub[H_LANGUAGE] = stub_language(c, lang);
+    // Only builds whose table has the NAT import (1.710): the 1.670 lobby isn't tested yet.
+    stub[H_NAT_INFO] = b->got[H_NAT_INFO] ? stub_nat_info(c, base + b->got[H_NAT_INFO]) : SIZE_MAX;
     // The id-token / auth-code fetchers: replaced wholesale with stubs that build a real heap std::string
     // (the game's own ctor) so the SDK call is skipped and RAII frees the string cleanly.
     size_t fetch_id_stub = 0, fetch_code_stub = 0;
@@ -1045,8 +1076,8 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
 
   int set = 0;
   for (size_t i = 0; i < NHOOKS; i++) {
-    // The callback hook runs the real sceNpCheckCallback through this GOT slot: PLT entry only.
-    if (!g_stub_addr[i] || i == H_CHECK_CALLBACK) continue;
+    // The callback and NAT hooks run the real function through this GOT slot: PLT entry only.
+    if (!g_stub_addr[i] || i == H_CHECK_CALLBACK || i == H_NAT_INFO) continue;
     intptr_t slot = base + b->got[i], now = 0;
     if (mem_read(pid, slot, &now, sizeof(now))) continue;
     if (now == g_stub_addr[i]) continue;

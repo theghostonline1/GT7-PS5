@@ -222,27 +222,39 @@ static void h_user_profile(http_req_t *req, http_res_t *res) {
                     "greeting_post_race", "", "hidden_list", "instagram_user_name", "", "twitter_user_name", ""));
 }
 
-// user/get_sport_profile: user_id, driver_rating and sportsmanship_rating are required.
+// The sport fields on a user (sport_user parser 0x39ea760, sport profile 0xa32b20): every one is required
+// apart from real_name. driver_rating is 0..7, sportsmanship_rating 0..6.
+void api_sport_fields(json_t *u) {
+  json_object_set_new(u, "driver_rating", json_integer(0));
+  json_object_set_new(u, "sportsmanship_rating", json_integer(0));
+  json_object_set_new(u, "dr_point", json_integer(0));
+  json_object_set_new(u, "sr_point", json_integer(0));
+  json_object_set_new(u, "is_star_player", json_false());
+  json_object_set_new(u, "manufacturer_id", json_integer(0));
+  json_object_set_new(u, "main_area", json_integer(0));
+  json_object_set_new(u, "secondary_area", json_integer(0));
+  json_object_set_new(u, "race_count", json_integer(0));
+}
+
+// user/get_sport_profile: the lobby reads it with the sport fields.
 static void h_sport_profile(http_req_t *req, http_res_t *res) {
-  ok(res, json_pack("{s:s, s:i, s:i, s:i, s:i, s:i}", "user_id", player()->user_id, "driver_rating", 0,
-                    "sportsmanship_rating", 0, "dr_point", 0, "sr_point", 0, "race_count", 0));
+  json_t *u = json_pack("{s:s}", "user_id", player()->user_id);
+  api_sport_fields(u);
+  ok(res, u);
 }
 
 // stats/get: the profile page's numbers. Every group is required and every number in it too; zeros
 // until the server keeps stats, apart from social: a {liked,open,shared}_count per kind of thing you've
 // shared to the Showcase (ugc.c). user is a sport user (a common/user plus the ratings).
 static void h_stats(http_req_t *req, http_res_t *res) {
-  const player_t *p = player();
   json_t         *social = json_pack("{s:i, s:i, s:i}", "followers", 0, "followings", 0, "friends", 0);
   static const char *const KINDS[] = {"car_style", "decal", "helmet", "photo", "replay", "suit"};
   for (size_t i = 0; i < sizeof(KINDS) / sizeof(KINDS[0]); i++)
     json_object_set_new(social, KINDS[i],
                         json_pack("{s:i, s:i, s:i}", "liked_count", 0, "open_count", 0, "shared_count", 0));
   ugc_social_counts(social);
-  json_t *user = json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:i, s:i, s:i, s:b}", "user_id", p->user_id,
-                           "np_account_id", p->account_str, "np_online_id", p->online_id, "nick_name", p->online_id,
-                           "country_code", p->country, "driver_rating", 0, "sportsmanship_rating", 0, "dr_point", 0,
-                           "sr_point", 0, "is_star_player", 0);
+  json_t *user = api_user_json();
+  api_sport_fields(user);
   ok(res, json_pack("{s:{s:i, s:i, s:i, s:i, s:i}, s:{s:i, s:i, s:i, s:i}, s:{s:i, s:i, s:i}, s:{s:i, s:i, s:i},"
                     " s:i, s:{s:i, s:i, s:i}, s:{}, s:{s:i, s:i, s:i, s:s, s:i}, s:o,"
                     " s:{s:i, s:i, s:i, s:i, s:i}, s:o}",
@@ -338,7 +350,7 @@ void api_handle(http_req_t *req, http_res_t *res) {
   for (size_t i = 0; i < sizeof(ROUTES) / sizeof(ROUTES[0]); i++)
     if (str_ieq(req->path, ROUTES[i].path)) fn = ROUTES[i].fn;
   if (fn) fn(req, res);
-  else if (ugc_handle(req, res)) {
+  else if (mp_handle(req, res) || ugc_handle(req, res)) {
   } else if (str_iprefix(req->path, "/save_file/")) save_download(player()->user_id, req, res);
   else if (str_iprefix(req->path, "/static/delivery/data/"))
     delivery_handle(req->path + strlen("/static/delivery/data/"), req, res);
