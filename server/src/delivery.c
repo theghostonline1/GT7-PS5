@@ -136,13 +136,19 @@ static json_t *shop_info(const char *date, char *from, size_t n) {
 }
 
 // Always the whole file: the game sends back the ETag of files it has not kept, and a 304 for one of
-// those is a failed download. Takes ownership of body.
+// those is a failed download. With an ETag, like PDI's delivery servers send: 1.670's downloader only keeps
+// a file in its cache when it has one, and without a cached copy the game gets an empty body ("failed to
+// get sales list"). Takes ownership of body.
 static void send(http_req_t *req, http_res_t *res, char *body, size_t n, const char *type) {
   free(res->body);
   res->status = 200;
   res->content_type = type;
   res->body = body;
   res->body_len = n;
+  uint8_t h[20];
+  sha1(body, n, h);
+  snprintf(res->extra_headers, sizeof(res->extra_headers), "ETag: \"%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x\"\r\n",
+           h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9]);
 }
 
 static void send_json(http_req_t *req, http_res_t *res, json_t *doc) {
