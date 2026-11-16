@@ -9,7 +9,7 @@
 #include <jansson.h>
 
 #define HS_NAME    "gt7-server"
-#define HS_VERSION "0.1.3"
+#define HS_VERSION "0.2.0"
 
 #ifdef __PROSPERO__
 #define HS_DEFAULT_CONFIG "/data/gt7-server/config.ini"
@@ -177,6 +177,7 @@ size_t zstd_raw_frame(const void *data, size_t n, uint8_t *out);  // stored-bloc
 
 // ---------------------------------------------------------------- app.c
 void app_handle(http_req_t *req, http_res_t *res);
+void app_status_fill(json_t *status);  // GT7's fields in /__status
 
 // ---------------------------------------------------------------- patcher.c
 void patcher_start(void);

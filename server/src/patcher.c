@@ -11,6 +11,7 @@
 // so each supported build has a table (g_builds); a build is only used when every site holds exactly
 // the expected bytes.
 #include "hs.h"
+#include "diag.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -297,9 +298,11 @@ static void set_status(const char *fmt, ...) {
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
   pthread_mutex_lock(&g_status_lock);
-  if (strcmp(buf, g_status)) LOGD("patcher: %s", buf);
+  bool changed = strcmp(buf, g_status) != 0;
+  if (changed) LOGD("patcher: %s", buf);
   snprintf(g_status, sizeof(g_status), "%s", buf);
   pthread_mutex_unlock(&g_status_lock);
+  if (changed) diag_phase("%s", buf);
 }
 
 void patcher_status(char *out, size_t n) {
@@ -335,6 +338,12 @@ static void site_text(const site_t *s, char *orig, size_t on, char *repl, size_t
   }
 }
 
+static char g_title[10] = "PPSA01316";  // the running game's title (EU or US)
+
+// The game is stopped while a Media app (the console app) is in front: its memory reads back
+// zeros or stale pages and writes don't land, so the patcher waits (console 11-16).
+static bool g_game_stopped;
+
 static pid_t find_game(void) {
   int    mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
   size_t size = 0;
@@ -358,6 +367,8 @@ static pid_t find_game(void) {
       seen++;
       if (rc == 0 && (!strncmp(info.title_id, g_cfg.title_id, 9) || !strncmp(info.title_id, "PPSA01317", 9))) {
         found = ki->ki_pid;
+        g_game_stopped = ki->ki_stat == SSTOP;
+        snprintf(g_title, sizeof(g_title), "%.9s", info.title_id);
         break;
       }
       set_status("waiting for GT7; eboot.bin pid %d has title \"%.9s\"", ki->ki_pid, info.title_id);
@@ -410,6 +421,12 @@ static int site_check(pid_t pid, intptr_t base, const site_t *s, char *repl_out,
   if (repl_out) memcpy(repl_out, repl, n);
   if (n_out) *n_out = n;
   if (mem_read(pid, base + s->va, cur, n)) return -1;
+  // A suspended game (a Media app in front) reads back zeros: not readable yet, not another build.
+  {
+    size_t z = 0;
+    while (z < n && !cur[z]) z++;
+    if (z == n) return -1;
+  }
   if (!memcmp(cur, repl, n)) return 1;
   if (!memcmp(cur, orig, n)) return 0;
   return -2;
@@ -418,12 +435,16 @@ static int site_check(pid_t pid, intptr_t base, const site_t *s, char *repl_out,
 static int detect_build(pid_t pid, intptr_t base) {
   for (size_t i = 0; i < NBUILDS; i++) {
     const build_t *b = &g_builds[i];
-    int            ok = 0, unreadable = 0;
+    int            ok = 0, unreadable = 0, other = 0, patched = 0;
     for (int j = 0; j < b->nsites; j++) {
       int st = site_check(pid, base, &b->sites[j], NULL, NULL);
       if (st >= 0) ok++;
       else if (st == -1) unreadable++;
+      else other++;
+      if (st == 1) patched++;
     }
+    if (!unreadable)
+      diag_site(b->version, "%d of %d URL sites match (%d patched), %d hold other bytes", ok, b->nsites, patched, other);
     if (ok == b->nsites) return (int)i;
     if (unreadable) return -1;
   }
@@ -1199,6 +1220,7 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out, const build_t **b
       if (idx == -1) continue;
       if (idx == -2) {
         LOGE("patcher: this GT7 eboot is not a supported build (01.710.000 or 01.670.000), nothing was patched");
+        diag_warn("this GT7 build is not supported yet: send its eboot.bin and param.json with Report");
         notify("GT7 local server: unsupported game version, not patched");
         set_status("pid %d: unknown game build, not patched", pid);
         return PATCH_WRONG_BUILD;
@@ -1250,6 +1272,7 @@ static void verify_patch(pid_t pid, intptr_t base, const build_t *b) {
 
 static void *patcher_main(void *arg) {
   (void)arg;
+  bool was_stopped = false;
   pid_t          handled = -1;
   intptr_t       base = 0;
   const build_t *build = NULL;
@@ -1258,12 +1281,16 @@ static void *patcher_main(void *arg) {
   for (;;) {
     pid_t pid = find_game();
     if (pid <= 0) {
+      if (handled > 0) diag_game(0, NULL);
       handled = -1;
       base = 0;
       usleep(50 * 1000);  // catch a new game early: its first PSN calls come within a second
       continue;
     }
     if (pid != handled) {
+      if (handled > 0) diag_game(0, NULL);
+      diag_sites_clear();
+      diag_game(pid, g_title);
       handled = pid;
       g_psn_refused = false;
       g_planted = false;
@@ -1275,6 +1302,17 @@ static void *patcher_main(void *arg) {
       build = NULL;
       attempts = 0;
       final = false;
+    }
+    if (g_game_stopped) {
+      set_status("pid %d is suspended behind an app, waiting", pid);
+      was_stopped = true;
+      usleep(500 * 1000);
+      continue;
+    }
+    if (was_stopped) {  // back in front: say the state again
+      was_stopped = false;
+      set_status("pid %d is back in front", pid);
+      (void)0;
     }
     if (!base && !final && attempts < MAX_ATTEMPTS) {
       attempts++;

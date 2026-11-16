@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include "hs.h"
+#include "diag.h"
 
 static void *shutdown_later(void *arg) {
   (void)arg;
@@ -40,8 +41,22 @@ static void h_healthz(http_req_t *req, http_res_t *res) {
                                     "patcher", g_cfg.patch_enabled ? patcher : "disabled in config.ini"));
 }
 
+// GT7's own lines in /__status: the backend and the patcher.
+void app_status_fill(json_t *o) {
+  char patcher[256], backend[512];
+  patcher_status(patcher, sizeof(patcher));
+  api_status(backend, sizeof(backend));
+  json_object_set_new(o, "mode", json_string("console"));
+  json_object_set_new(o, "backend", json_string(backend));
+  json_object_set_new(o, "patcher", json_string(g_cfg.patch_enabled ? patcher : "disabled in config.ini"));
+  json_object_set_new(o, "lanAccess", json_string(g_cfg.lan_full ? "full" : "health"));
+  json_object_set_new(o, "logLevel", json_integer(g_cfg.log_level));
+}
+
 void app_handle(http_req_t *req, http_res_t *res) {
   const char *p = req->path;
+  // The console app's diagnostics (/__status, /__log, ...), loopback only.
+  if (diag_handle(req, res)) return;
   if (str_ieq(p, "/healthz")) { h_healthz(req, res); return; }
   if (str_ieq(p, "/admin/shutdown")) { h_shutdown(req, res); return; }
 

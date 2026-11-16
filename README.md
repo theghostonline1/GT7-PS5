@@ -58,17 +58,24 @@ every request itself. Nothing on disk is changed.
 
 ## Install
 
-Grab `gt7-server-0.1.3.elf` from the [latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
+Grab `GT7-PS5-PPSA99495.zip` and `gt7-server-0.2.0.elf` from the
+[latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
 
 1. **Back up your saves.** Copy your GT7 save data somewhere safe first.
-2. **Load the payload.** Load it with Payload Manager, or send it to an elfldr
-   on port 9021.
-3. **Optional:** add `local/gt7-server` to Payload Manager's autoload list so
-   it starts on every boot.
-4. **Start Gran Turismo 7.** You'll get a notification once the game is
-   patched, then it signs in by itself.
+2. **Install the app.** Unzip `GT7-PS5-PPSA99495.zip` into `/data/homebrew` and mount it like
+   your other folder apps. It shows up in the Media tab as Gran Turismo 7 Online.
+3. **Add the .elf to Payload Manager.** Upload it in Payload Manager's web page (it goes to
+   `local/gt7-server`).
+4. **Open the app and press Start the server.** Turn on Start with the console in Settings
+   and it's there after every reboot.
+5. **Start the game.** Press Start the game in the app, or start Gran Turismo 7 yourself once
+   the app says Ready for the game. It signs in by itself.
 
-No config file is needed.
+The app is a Media app, so it opens over the game without closing it. It shows what the server sees, and Report sends me the logs when something's wrong. If your game version isn't supported yet, the app says so, and a report
+with your game's files is how it gets added.
+
+No Payload Manager? Load `gt7-server-0.2.0.elf` with any loader (elfldr on port 9021 works)
+before you start the game.
 
 ## Dealerships
 
@@ -98,6 +105,8 @@ that folder (and `ugc/` next to it) before you update.
 
 ## Troubleshooting
 
+- Open the app. The Server tab names what's wrong, and Report sends everything I need to fix
+  it. Status is at [theghostonline.dev/srv](https://theghostonline.dev/srv).
 - `http://<ps5-ip>:8077/healthz` shows the payload version and whether the
   game is patched.
 - Payload log: `/data/gt7-server/server.log` on the PS5.
@@ -119,6 +128,10 @@ them to me in a DM on Discord, not in a public channel or an issue.
 make -C server                         # payload: ps5-payload-sdk v0.43+ with jansson
 scripts/package-console.sh <version>   # the payload and the source zip, in dist/
 ```
+
+The app in `app/gt7-server` runs on [PS5 React](https://github.com/half144/ps5-react).
+`scripts/get-ps5-react.sh` fetches it and applies `app/ps5-react.patch`, then
+`npm run build -- --app-dir ../app/gt7-server` from `ps5-react` builds it.
 
 ## Support
 
