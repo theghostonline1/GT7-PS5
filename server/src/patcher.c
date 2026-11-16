@@ -405,7 +405,7 @@ static int mem_write(pid_t pid, intptr_t addr, const void *buf, size_t n) {
   if (kernel_mprotect(pid, page, span, prot | PROT_READ | PROT_WRITE)) return -1;
   int rc = kernel_proc_copyin(pid, buf, addr, n);
   if (kernel_mprotect(pid, page, span, prot)) {
-    LOGE("patcher: could not restore protection %d on 0x%lx after writing", prot, (long)page);
+    LOGW("patcher: could not restore protection %d on 0x%lx after writing (the page stays writable)", prot, (long)page);
     rc = -1;
   }
   return rc == 0 && mem_equals(pid, addr, buf, n) ? 0 : -1;

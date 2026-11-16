@@ -7,7 +7,7 @@ export const GAME = {
   word: 'GT7',
   repo: 'GT7-PS5',
   report: 'gt7',
-  version: '0.2.0',
+  version: '0.2.1',
   // Blue and red together on every highlight (as Ghost VR pairs its two colours), on a navy base.
   colors: {accent: '#3d7dff', hi: '#79a3ff', accent2: '#ec3446', deep: '#1d2b4d', tint: '#c2d3ff', onAccent: '#ffffff',
     wash: ['#3d7dff', '#ec3446'], ink: '#0a0e18', panel: '#121a2b', raised: '#192237', lifted: '#212c45',

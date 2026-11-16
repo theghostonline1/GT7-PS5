@@ -58,7 +58,7 @@ every request itself. Nothing on disk is changed.
 
 ## Install
 
-Grab `GT7-PS5-PPSA99495.zip` and `gt7-server-0.2.0.elf` from the
+Grab `GT7-PS5-PPSA99495.zip` and `gt7-server-0.2.1.elf` from the
 [latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
 
 1. **Back up your saves.** Copy your GT7 save data somewhere safe first.
@@ -74,7 +74,7 @@ Grab `GT7-PS5-PPSA99495.zip` and `gt7-server-0.2.0.elf` from the
 The app is a Media app, so it opens over the game without closing it. It shows what the server sees, and Report sends me the logs when something's wrong. If your game version isn't supported yet, the app says so, and a report
 with your game's files is how it gets added.
 
-No Payload Manager? Load `gt7-server-0.2.0.elf` with any loader (elfldr on port 9021 works)
+No Payload Manager? Load `gt7-server-0.2.1.elf` with any loader (elfldr on port 9021 works)
 before you start the game.
 
 ## Dealerships
