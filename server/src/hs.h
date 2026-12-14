@@ -159,6 +159,10 @@ void channel_set_keys(const uint8_t *enc, size_t en, const uint8_t *mac, size_t 
 int  filter1_seal(const void *plain, size_t n, uint8_t **out, size_t *on, int wait_ms);
 int  filter1_seal_ex(const void *plain, size_t n, uint8_t **out, size_t *on, int wait_ms, bool zstd);
 
+// ---------------------------------------------------------------- backup.c
+// Copies the saves and ugc/db.json to <data_dir>/backups/<UTC time>/ and keeps the newest 10.
+void data_backup(void);
+
 // ---------------------------------------------------------------- save.c
 void save_get_history(const char *user_id, http_req_t *req, http_res_t *res);
 void save_download(const char *user_id, http_req_t *req, http_res_t *res);   // GET /save_file/<user_id>
@@ -182,5 +186,10 @@ void app_status_fill(json_t *status);  // GT7's fields in /__status
 // ---------------------------------------------------------------- patcher.c
 void patcher_start(void);
 void patcher_status(char *out, size_t n);  // one line for /healthz
-// The PSN identity the game is given (config values, else the PS5 user name; the host build uses config).
+// The identity derived from config values, else the PS5 user name (the host build uses config).
+void psn_identity_derive(char online_id[17], uint64_t *account_id, char country[4]);
+
+// ---------------------------------------------------------------- identity.c
+// The PSN identity the game and the backend use. Config values when set; otherwise the identity
+// derived on the first run, kept in <data_dir>/player_identity so a renamed PS5 user keeps its saves.
 void psn_identity(char online_id[17], uint64_t *account_id, char country[4]);
