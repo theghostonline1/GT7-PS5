@@ -7,7 +7,7 @@ export const GAME = {
   word: 'GT7',
   repo: 'GT7-PS5',
   report: 'gt7',
-  version: '0.2.1',
+  version: '0.2.2',
   // Blue and red together on every highlight (as Ghost VR pairs its two colours), on a navy base.
   colors: {accent: '#3d7dff', hi: '#79a3ff', accent2: '#ec3446', deep: '#1d2b4d', tint: '#c2d3ff', onAccent: '#ffffff',
     wash: ['#3d7dff', '#ec3446'], ink: '#0a0e18', panel: '#121a2b', raised: '#192237', lifted: '#212c45',
@@ -15,7 +15,7 @@ export const GAME = {
   server: {name: 'gt7-server', port: 8077, slot: 'gt7-server'},
   backend: null,
   titles: [{id: 'PPSA01316', label: 'Gran Turismo 7'}, {id: 'PPSA01317', label: 'Gran Turismo 7 (USA)'}],
-  builds: ['01.710.000', '01.670.000'],
+  builds: ['01.710.000', '01.690.000', '01.670.000'],
   buildNote: {},
   state: null,
   problems: [

@@ -9,7 +9,7 @@
 #include <jansson.h>
 
 #define HS_NAME    "gt7-server"
-#define HS_VERSION "0.2.1"
+#define HS_VERSION "0.2.2"
 
 #ifdef __PROSPERO__
 #define HS_DEFAULT_CONFIG "/data/gt7-server/config.ini"

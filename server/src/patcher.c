@@ -129,7 +129,10 @@ typedef struct {
   int            ncode;
   intptr_t       chan_enc;    // channel FilterType1 ChaCha20 key: std::vector<u8> {begin, end}, XOR mask (32 bytes) at +0x18
   intptr_t       chan_mac;    // channel FilterType1 MAC key, same layout
+  size_t         stub_len;    // bytes of padding at stub_area up to the next page; 0 = STUB_AREA_LEN
+  bool           ring_pad;    // the ring's page is padding in the read-only data: make it writable first
 } build_t;
+#define STUB_LEN(b) ((b)->stub_len ? (b)->stub_len : (size_t)STUB_AREA_LEN)
 
 // 01.710.000 (EU PPSA01316), decrypted eboot sha1 e2d62112...4ff6be0f07 (tools/selfdump).
 static const site_t SITES_1710[] = {
@@ -254,9 +257,145 @@ static const code_patch_t CODE_1670[] = {
      {0xc7, 0x83, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90}, "downloader: type1 decided per response"},
 };
 
+// 01.690.000 (EU PPSA01316), eboot sha1 af3428c5...67949954d5. Sites, imports, issuer and stub area by
+// tools/port_build.py; the code addresses by class and import, as 1.690 is built like 1.670 (std::string is 0x28 bytes
+// with the text at +8): the fetchers are the callers of libSceNpAuth's id-token and auth-code imports, the cache is the
+// only function with its TTL division, the keys are FilterType1's (vtable 0x5b24d40: decode 0x6a6d60, encode 0x81b3e0).
+static const site_t SITES_1690[] = {
+    {0x4ce5682, T_STATIC, "championship"}, {0x4ce56e4, T_API, "milestone"}, {0x4ce577b, T_API, "save"},
+    {0x4d19d62, T_API, "auth"}, {0x4d19db7, T_API, "discover"}, {0x4d34b3c, T_API, "collection"},
+    {0x4d34b8f, T_STATIC, "discover"}, {0x4d4f70f, T_API, "analytics"}, {0x4d4f7bf, T_API, "notice"},
+    {0x4d6a8c5, T_API, "matching"}, {0x4dd550d, T_API, "item"}, {0x4dd55bf, T_API, "ugc"},
+    {0x4e24dad, T_API, "championship"}, {0x4e24e14, T_API, "entitlement"}, {0x4e3f406, T_API, "gtnow"},
+    {0x4e74f7e, T_API, "report"}, {0x4edf607, T_API, "team_matching"}, {0x4f14bca, T_API, "ranking"},
+    {0x4f2f2f1, T_STATIC, "entitlement"}, {0x4f2f332, T_API, "file"}, {0x4f2f3d1, T_STATIC, "server"},
+    {0x4f65496, T_API, "event"}, {0x4f65542, T_API, "reward"}, {0x4f7f779, T_API, "course_record"},
+    {0x4f7f826, T_API, "multiplay"}, {0x4fb572e, T_PORTAL, ""}, {0x4fcfe32, T_API, "stats"},
+    {0x4feb1ff, T_API, "activity"}, {0x4feb386, T_API, "room"}, {0x4feb3ef, T_API, "user"},
+};
+
+static const trace_t TRACE_1690[] = {
+    {0x43a74d0, 0x5b419a8, "sceNetConnect", 1},
+    {0x43a7620, 0x5b41a50, "sceNetResolverStartNtoa", 2},
+    {0x43a7610, 0x5b41a48, "sceNetResolverStartAton", 0},
+    {0x43a7690, 0x5b41a88, "sceNetSocket", 0},
+    {0x43a7f20, 0x5b41ed0, "sceSslCreateConnection", 0},
+    {0x43a7f40, 0x5b41ee0, "sceSslConnect", 0},
+    {0x43a7700, 0x5b41ac0, "sceNetCtlGetState", 0},
+    {0x43a7710, 0x5b41ac8, "sceNetCtlGetInfo", 0},
+    {0x43a76d0, 0x5b41aa8, "sceNetCtlRegisterCallback", 0},
+    {0x43a76f0, 0x5b41ab8, "sceNetCtlGetResult", 0},
+    {0x43a7930, 0x5b41bd8, "sceNpBandwidthTestInitStartUpload", 0},
+    {0x43a7940, 0x5b41be0, "libSceNpUtility:hqzi1IHdQQQ", 0},
+    {0x43a7970, 0x5b41bf8, "sceNpBandwidthTestAbort", 0},
+    {0x43a7960, 0x5b41bf0, "sceNpBandwidthTestShutdown", 0},
+    {0x43a88d0, 0x5b423a8, "sceNpGameIntentInitialize", 0},
+    {0x43a7ea0, 0x5b41e90, "sceSigninDialogOpen", 0},
+    {0x43a86f0, 0x5b422b8, "sceNpWebApi2CreateRequest", 3},
+    {0x43a86e0, 0x5b422b0, "sceNpWebApi2CreateUserContext", 0},
+    {0x43a87a0, 0x5b42310, "sceNpWebApi2PushEventCreateFilter", 0},
+    {0x43a87f0, 0x5b42338, "sceNpWebApi2PushEventCreatePushContext", 0},
+    {0x43a8810, 0x5b42348, "sceNpWebApi2PushEventStartPushContextCallback", 0},
+    {0x43a8820, 0x5b42350, "sceNpSessionSignalingInitialize", 0},
+    {0x43a8830, 0x5b42358, "sceNpSessionSignalingCreateContext2", 0},
+    {0x43a8840, 0x5b42360, "sceNpSessionSignalingRequestPrepare", 0},
+    {0x43a8860, 0x5b42370, "sceNpSessionSignalingActivateUser", 0},
+    {0x43a8870, 0x5b42378, "sceNpSessionSignalingActivateSession", 2},
+    {0x43a8880, 0x5b42380, "sceNpSessionSignalingDeactivate", 0},
+    {0x43a8890, 0x5b42388, "sceNpSessionSignalingGetConnectionInfo", 0},
+    {0x43a88a0, 0x5b42390, "sceNpSessionSignalingGetConnectionStatus", 0},
+    {0x43a88b0, 0x5b42398, "sceNpSessionSignalingGetConnectionFromPeerAddress2", 0},
+    {0x43a88c0, 0x5b423a0, "sceNpSessionSignalingGetLocalNetInfo", 0},
+};
+#define NTRACE_1690 (sizeof(TRACE_1690) / sizeof(TRACE_1690[0]))
+
+// Login is 0xf32eb0. The temporary string is zeroed at 0xf32ff7, the host is assigned back by 0xf3306a.
+static const code_patch_t CODE_1690[] = {
+    {0xf32fb5, 1, {0x04}, {0x03}, "channel scheme wss -> ws"},
+    {0xf3300f, 5, {0xe8, 0x2c, 0xf5, 0x12, 0xff}, {0xe9, 0x56, 0x00, 0x00, 0x00}, "channel host = API host"},  // jmp 0xf3306a
+    {0x3efa22d, 13, {0x83, 0xbb, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x85, 0x66, 0x02, 0x00, 0x00},
+     {0xc7, 0x83, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90}, "downloader: type1 decided per response"},
+};
+
+// 01.700.000 (US PPSA01317) is unfinished: its code addresses (token fetchers, channel, config keys) were never found
+// and it has never signed in on a console, so release builds leave it out (docs/1700-PORT-STATUS.md).
+#ifdef GT7_WIP_1700
+static const site_t SITES_1700[] = {
+    {0x4b2302b, T_STATIC, "championship"}, {0x4b2308d, T_API, "milestone"}, {0x4b23124, T_API, "save"},
+    {0x4b578d7, T_API, "auth"}, {0x4b5792c, T_API, "discover"}, {0x4b72786, T_API, "collection"},
+    {0x4b727d9, T_STATIC, "discover"}, {0x4b8d4a5, T_API, "analytics"}, {0x4b8d555, T_API, "notice"},
+    {0x4ba8817, T_API, "matching"}, {0x4c1377e, T_API, "item"}, {0x4c13830, T_API, "ugc"},
+    {0x4c63233, T_API, "championship"}, {0x4c6329a, T_API, "entitlement"}, {0x4c7d8de, T_API, "gtnow"},
+    {0x4cb35e6, T_API, "report"}, {0x4d1df6f, T_API, "team_matching"}, {0x4d53576, T_API, "ranking"},
+    {0x4d6dcdc, T_STATIC, "entitlement"}, {0x4d6dd1d, T_API, "file"}, {0x4d6ddbc, T_STATIC, "server"},
+    {0x4da40b6, T_API, "event"}, {0x4da4162, T_API, "reward"}, {0x4dbe514, T_API, "course_record"},
+    {0x4dbe5c1, T_API, "multiplay"}, {0x4df478a, T_PORTAL, ""}, {0x4e0eed9, T_API, "stats"},
+    {0x4e2a2f2, T_API, "activity"}, {0x4e2a479, T_API, "room"}, {0x4e2a4e2, T_API, "user"},
+};
+
+static const trace_t TRACE_1700[] = {
+    {0x41e8500, 0x5979230, "sceNetConnect", 1},
+    {0x41e8650, 0x59792d8, "sceNetResolverStartNtoa", 2},
+    {0x41e8640, 0x59792d0, "sceNetResolverStartAton", 0},
+    {0x41e86c0, 0x5979310, "sceNetSocket", 0},
+    {0x41e8f50, 0x5979758, "sceSslCreateConnection", 0},
+    {0x41e8f70, 0x5979768, "sceSslConnect", 0},
+    {0x41e8730, 0x5979348, "sceNetCtlGetState", 0},
+    {0x41e8740, 0x5979350, "sceNetCtlGetInfo", 0},
+    {0x41e8700, 0x5979330, "sceNetCtlRegisterCallback", 0},
+    {0x41e8720, 0x5979340, "sceNetCtlGetResult", 0},
+    {0x41e8960, 0x5979460, "sceNpBandwidthTestInitStartUpload", 0},
+    {0x41e8970, 0x5979468, "libSceNpUtility:hqzi1IHdQQQ", 0},
+    {0x41e89a0, 0x5979480, "sceNpBandwidthTestAbort", 0},
+    {0x41e8990, 0x5979478, "sceNpBandwidthTestShutdown", 0},
+    {0x41e9900, 0x5979c30, "sceNpGameIntentInitialize", 0},
+    {0x41e8ed0, 0x5979718, "sceSigninDialogOpen", 0},
+    {0x41e9720, 0x5979b40, "sceNpWebApi2CreateRequest", 3},
+    {0x41e9710, 0x5979b38, "sceNpWebApi2CreateUserContext", 0},
+    {0x41e97d0, 0x5979b98, "sceNpWebApi2PushEventCreateFilter", 0},
+    {0x41e9820, 0x5979bc0, "sceNpWebApi2PushEventCreatePushContext", 0},
+    {0x41e9840, 0x5979bd0, "sceNpWebApi2PushEventStartPushContextCallback", 0},
+    {0x41e9850, 0x5979bd8, "sceNpSessionSignalingInitialize", 0},
+    {0x41e9860, 0x5979be0, "sceNpSessionSignalingCreateContext2", 0},
+    {0x41e9870, 0x5979be8, "sceNpSessionSignalingRequestPrepare", 0},
+    {0x41e9890, 0x5979bf8, "sceNpSessionSignalingActivateUser", 0},
+    {0x41e98a0, 0x5979c00, "sceNpSessionSignalingActivateSession", 2},
+    {0x41e98b0, 0x5979c08, "sceNpSessionSignalingDeactivate", 0},
+    {0x41e98c0, 0x5979c10, "sceNpSessionSignalingGetConnectionInfo", 0},
+    {0x41e98d0, 0x5979c18, "sceNpSessionSignalingGetConnectionStatus", 0},
+    {0x41e98e0, 0x5979c20, "sceNpSessionSignalingGetConnectionFromPeerAddress2", 0},
+    {0x41e98f0, 0x5979c28, "sceNpSessionSignalingGetLocalNetInfo", 0},
+};
+#define NTRACE_1700 (sizeof(TRACE_1700) / sizeof(TRACE_1700[0]))
+
+static const code_patch_t CODE_1700[] = {
+};
+#endif
+
 static const build_t g_builds[] = {
+    // Text ends at 0x43aa18c: 7792 bytes of padding. The last writable page is full, so the ring and strdata are in the
+    // linker's padding after the read-only data (0x5b46b30 to 0x5b48000), made writable for the callbacks (ring_pad).
+    {"01.690.000", SITES_1690, sizeof(SITES_1690) / sizeof(SITES_1690[0]), 0x43aa190,
+     {0x5b41b80, 0x5b41b78, 0x5b41b88, 0x5b41b40, 0x5b41b58, 0x5b41b48, 0x5b41ad8, 0x5b41b00, 0x5b41af8, 0x5b41ae0,
+      0x5b41bd0, 0x5b41b60, 0x5b41ba0, 0x5b41b98, 0x5b41bb8, 0x5b41bb0, 0x5b41b90, 0x5b41af0, 0x5b41ba8, 0x5b41bc8,
+      0x5b41b68, 0x5b41bc0, 0x5b41b38, 0x5b422d0, 0x5b422d8, 0x5b41b08, 0x5b41ad0},
+     {0x43a7880, 0x43a7870, 0x43a7890, 0x43a7800, 0x43a7830, 0x43a7810, 0x43a7730, 0x43a7780, 0x43a7770, 0x43a7740,
+      0x43a7920, 0x43a7840, 0x43a78c0, 0x43a78b0, 0x43a78f0, 0x43a78e0, 0x43a78a0, 0x43a7760, 0x43a78d0, 0x43a7910,
+      0x43a7850, 0x43a7900, 0x43a77f0, 0x43a8720, 0x43a8730, 0x43a7790, 0x43a7720},
+     TRACE_1690, NTRACE_1690, 0x5b47000, 0x70458f0, 0xd9ef25, 0, 0, 0, 0xb85020, 0xb857e0, 0x1c0bc0, 0x5b46c00,
+     CODE_1690, sizeof(CODE_1690) / sizeof(CODE_1690[0]), 0x703f798, 0x703f7d8, 0, true},
+#ifdef GT7_WIP_1700
+    // 01.700.000 (US PPSA01317): ported from the eboot by tools/port_build.py. The refinement
+    // fields are 0 (not found by automatic matching; safe, each is guarded) - online via the import hooks,
+    // and the stub padding is tight (3664 bytes). NOT yet confirmed online on a 1.700 console.
+    {"01.700.000", SITES_1700, sizeof(SITES_1700) / sizeof(SITES_1700[0]), 0x41eb1b0,
+     {0x5979408, 0x5979400, 0x5979410, 0x59793c8, 0x59793e0, 0x59793d0, 0x5979360, 0x5979388, 0x5979380, 0x5979368, 0x5979458, 0x59793e8, 0x5979428, 0x5979420, 0x5979440, 0x5979438, 0x5979418, 0x5979378, 0x5979430, 0x5979450, 0x59793f0, 0x5979448, 0x59793c0, 0x5979b58, 0x5979b60, 0x5979390, 0x5979358},
+     {0x41e88b0, 0x41e88a0, 0x41e88c0, 0x41e8830, 0x41e8860, 0x41e8840, 0x41e8760, 0x41e87b0, 0x41e87a0, 0x41e8770, 0x41e8950, 0x41e8870, 0x41e88f0, 0x41e88e0, 0x41e8920, 0x41e8910, 0x41e88d0, 0x41e8790, 0x41e8900, 0x41e8940, 0x41e8880, 0x41e8930, 0x41e8820, 0x41e9750, 0x41e9760, 0x41e87c0, 0x41e8750},
+     TRACE_1700, NTRACE_1700, 0x73c7000, 0x6e7c730, 0x0, 0, 0, 0, 0x0, 0x0, 0x0, 0x73c6d40,
+     CODE_1700, sizeof(CODE_1700) / sizeof(CODE_1700[0]), 0x0, 0x0, 3664, false},
     // Text ends at 0x3f0e72c: 6356 bytes of padding (the offline patch uses them for its own code).
     // GOT slots from ps5_dynlib.py.
+#endif
     {"01.710.000", SITES_1710, sizeof(SITES_1710) / sizeof(SITES_1710[0]), 0x3f0e730,
      {0x55dfc70, 0x55dfc68, 0x55dfc78, 0x55dfc30, 0x55dfc48, 0x55dfc38, 0x55dfbc8, 0x55dfbf0, 0x55dfbe8, 0x55dfbd0,
       0x55dfcc0, 0x55dfc50, 0x55dfc90, 0x55dfc88, 0x55dfca8, 0x55dfca0, 0x55dfc80, 0x55dfbe0,
@@ -265,7 +404,7 @@ static const build_t g_builds[] = {
       0x3f0bca0, 0x3f0bbc0, 0x3f0bc40, 0x3f0bc30, 0x3f0bc70, 0x3f0bc60, 0x3f0bc20, 0x3f0bae0,
       0x3f0bc50, 0x3f0bc90, 0x3f0bbd0, 0x3f0bc80, 0x3f0bb70, 0x3f0cac0, 0x3f0cad0, 0x3f0bb10, 0x3f0baa0},
      TRACE_1710, NTRACE_1710, 0x7157000, 0x6c0d0e0, 0xb10356, 0, 0, 0, 0xb50570, 0xb4fb10, 0x9a71e0, 0x6c0d380,
-     CODE_1710, sizeof(CODE_1710) / sizeof(CODE_1710[0]), 0x6bfc290, 0x6bfc2c8},
+     CODE_1710, sizeof(CODE_1710) / sizeof(CODE_1710[0]), 0x6bfc290, 0x6bfc2c8, 0, false},
     // Text ends at 0x3f45c9c: 9056 bytes of padding. Bss ends at 0x7118850, so the ring is in the spare tail of
     // its 16 KiB page, and so is strdata. Fetchers: IdTokenCache/AuthCodeCache fetch -> 0xda94e0/0xe7fd70, which
     // build the string with str_ctor = std::string(const char*) at 0x1a2e00 (the text is NUL-terminated).
@@ -279,7 +418,7 @@ static const build_t g_builds[] = {
       0x3f43480, 0x3f43460, 0x3f434f0, 0x3f433c0, 0x3f43490, 0x3f43420, 0x3f434d0, 0x3f43320,
       0x3f434a0, 0x3f433d0, 0x3f43450, 0x3f43440, 0x3f434b0, 0x3f442f0, 0x3f441f0, 0x3f43350},
      TRACE_1670, NTRACE_1670, 0x711b000, 0x6bce270, 0x5d8fe5, 0, 0, 0, 0xda94e0, 0xe7fd70, 0x1a2e00, 0x711a000,
-     CODE_1670, sizeof(CODE_1670) / sizeof(CODE_1670[0]), 0x6bc80f0, 0x6bc8130},
+     CODE_1670, sizeof(CODE_1670) / sizeof(CODE_1670[0]), 0x6bc80f0, 0x6bc8130, 0, false},
 };
 #define NBUILDS (sizeof(g_builds) / sizeof(g_builds[0]))
 
@@ -597,26 +736,6 @@ static size_t stub_check_callback(code_t *c, intptr_t slots, uint32_t user_id, i
   return at;
 }
 
-// sceNpAuthGetIdTokenV3(userId, req*, poolopt*): req+0x10 points at a 0x100-byte buffer for the ID
-// token. Offline it cannot be had, so write a self-consistent JWT (header.payload.sig); the game
-// base64url-decodes the payload and reads ver / iss / env_iss_id / duid. The JWT text is emitted
-// right after the stub and reached rip-relative.
-static size_t b64url(char *out, const char *in, size_t n) {
-  static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  size_t o = 0;
-  for (size_t i = 0; i < n; i += 3) {
-    unsigned v = (unsigned char)in[i] << 16;
-    if (i + 1 < n) v |= (unsigned char)in[i + 1] << 8;
-    if (i + 2 < n) v |= (unsigned char)in[i + 2];
-    out[o++] = A[(v >> 18) & 63];
-    out[o++] = A[(v >> 12) & 63];
-    if (i + 1 < n) out[o++] = A[(v >> 6) & 63];
-    if (i + 2 < n) out[o++] = A[v & 63];
-  }
-  out[o] = 0;
-  return o;
-}
-
 // Replaces the game's id-token / auth-code fetcher wrapper (which calls the SDK and fails offline).
 // rdi is the hidden return pointer for the std::string result. Build it with the game's own ctor,
 // str_ctor(rdi, text, len) (FUN_009a71e0), so it is a real heap string the game's RAII frees cleanly.
@@ -636,59 +755,6 @@ static size_t stub_fetch(code_t *c, intptr_t str_ctor, intptr_t text_addr, size_
   E(0x4C, 0x89, 0xF8);       // mov rax, r15  (struct-return convention: rax = the out ptr)
   E(0x41, 0x5F);             // pop r15
   E(0xC3);                   // ret
-  return at;
-}
-
-static size_t stub_id_token(code_t *c, const char *online_id, intptr_t ring) {
-  char payload[200], jwt[320];
-  int  pn = snprintf(payload, sizeof payload,
-                     "{\"ver\":1,\"iss\":\"gt7-local\",\"env_iss_id\":256,\"duid\":\"0000000000000001\","
-                     "\"sub\":\"%.16s\"}", online_id);
-  char hb[80], pb[280];
-  b64url(hb, "{\"alg\":\"RS256\",\"typ\":\"JWT\"}", 27);
-  b64url(pb, payload, (size_t)pn);
-  int jn = snprintf(jwt, sizeof jwt, "%s.%s.sig", hb, pb);
-  size_t at = align16(c);
-  // debug: count calls (ring+0x40) so we know if the fetch re-runs during sign-in
-  E(0x50, 0x53);  // push rax; push rbx
-  E(0x48, 0xBB);
-  e64(c, (uint64_t)ring);
-  E(0x48, 0xFF, 0x83, 0x00, 0x07, 0x00, 0x00);  // inc qword [rbx+0x700]
-  E(0x5B, 0x58);  // pop rbx; pop rax
-  // rsi = the request struct; [rsi+0x10] is a 0x1008-byte buffer. The SDK writes the id token at
-  // buffer+0x100 (the game reads it there). Preserve rsi/rdi/rcx (the game reuses them after).
-  E(0x56, 0x57, 0x51, 0x52);   // push rsi; push rdi; push rcx; push rdx
-  // write the JWT into every id-token buffer the struct exposes that is a valid userspace pointer:
-  // [rsi+0x10] and [rsi+0x18]. (Different login paths place the output in one or the other.)
-  size_t disps[2];
-  for (int fi = 0; fi < 2; fi++) {
-    E(0x48, 0x8B, 0x7E, (uint8_t)(0x10 + fi * 8));  // mov rdi, [rsi+0x10 / +0x18]
-    E(0x48, 0xB8);
-    e64(c, 0x100000000ULL);       // mov rax, 0x1_0000_0000 (min valid user ptr)
-    E(0x48, 0x39, 0xC7);          // cmp rdi, rax
-    E(0x72, 0x00);                // jb skip (buffer not a real ptr)
-    size_t skip = c->n - 1;
-    E(0x56);                      // push rsi (source reg about to be clobbered)
-    E(0x48, 0x8D, 0x35);          // lea rsi, [rip+disp32]
-    disps[fi] = c->n;
-    e32(c, 0);                    // patched below
-    E(0x48, 0xC7, 0xC1);
-    e32(c, (uint32_t)(jn + 1));   // mov rcx, jn+1
-    E(0xF3, 0xA4);                // rep movsb
-    E(0x5E);                      // pop rsi
-    c->b[skip] = (uint8_t)(c->n - (skip + 1));
-  }
-  // Write the token length back to [rsi+0x20] (the SDK's out-length the game reads to size the string).
-  E(0x48, 0xC7, 0x46, 0x20);
-  e32(c, (uint32_t)jn);         // mov qword [rsi+0x20], jn
-  E(0x5A, 0x59, 0x5F, 0x5E);    // pop rdx; pop rcx; pop rdi; pop rsi
-  E(0x31, 0xC0, 0xC3);          // xor eax, eax; ret (success)
-  size_t data = c->n;
-  emit(c, jwt, (size_t)jn + 1);
-  for (int fi = 0; fi < 2; fi++) {
-    int32_t r = (int32_t)(data - (disps[fi] + 4));
-    memcpy(c->b + disps[fi], &r, 4);
-  }
   return at;
 }
 
@@ -850,13 +916,25 @@ static int code_write(pid_t pid, intptr_t addr, const void *buf, size_t n) {
   return 0;
 }
 
+// The NP callback slots and the trace ring are written by the game's own threads. On a build whose last writable page
+// has no room they sit in padding behind the read-only data, so that page gets write access.
+static void ring_writable(pid_t pid, intptr_t base, const build_t *b) {
+  intptr_t page = (base + b->ring) & ~(intptr_t)(PAGE - 1);
+  int      prot = kernel_get_vmem_protection(pid, page, PAGE);
+  if (prot > 0 && !(prot & PROT_WRITE)) {
+    int rc = kernel_mprotect(pid, page, PAGE, prot | PROT_READ | PROT_WRITE);
+    LOGI("patcher: page 0x%lx for the NP callbacks: protection %d, made writable (%d)", (long)page, prot, rc);
+  }
+}
+
 // Only write the stubs where there still is padding (zero or int3 bytes) or these stubs already are.
 // Anything else is someone else's code: the offline patch puts its own code exactly there.
-static bool stub_area_free(pid_t pid, intptr_t addr, const uint8_t *code, size_t n) {
+static bool stub_area_free(pid_t pid, intptr_t addr, const uint8_t *code, size_t n, size_t len) {
   uint8_t cur[STUB_AREA_LEN];
-  if (mem_read(pid, addr, cur, STUB_AREA_LEN)) return true;  // execute-only: the debug write decides
+  if (len > sizeof(cur)) len = sizeof(cur);
+  if (mem_read(pid, addr, cur, len)) return true;  // execute-only: the debug write decides
   if (!memcmp(cur, STUB_MAGIC, sizeof(STUB_MAGIC))) return true;  // written by a gt7-server (maybe an older one)
-  for (size_t i = 0; i < STUB_AREA_LEN; i++)
+  for (size_t i = 0; i < len; i++)
     if (cur[i] != 0x00 && cur[i] != 0xCC) return false;
   return true;
 }
@@ -891,6 +969,7 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
     stub[H_STATE] = stub_out32(c, 2);           // SCE_NP_STATE_SIGNED_IN
     stub[H_SIGNED_UP] = stub_out8(c, 1);        // has signed up
     intptr_t slots = base + b->ring + CB_SLOTS;
+    if (b->ring_pad) ring_writable(pid, base, b);
     int      ring_prot = kernel_get_vmem_protection(pid, base + b->ring, 0x1000);
     bool     have_slots = ring_prot > 0 && (ring_prot & PROT_WRITE);
     // Without the writable slots: a callback id and no events (the game then has to poll).
@@ -915,7 +994,7 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
         have_slots ? stub_check_callback(c, slots, (uint32_t)psn_user_id(), base + b->got[H_CHECK_CALLBACK]) : SIZE_MAX;
     stub[H_WEBAPI_SEND] = stub_webapi_send(c);
     stub[H_WEBAPI_READ] = stub_return(c, 0);  // end of response body at once (empty)
-    stub[H_ID_TOKEN] = stub_id_token(c, online_id, base + b->ring);
+    stub[H_ID_TOKEN] = stub_id_token(c, online_id);
     char lang[6] = {0};
     snprintf(lang, sizeof(lang), "%s", g_cfg.psn_language);
     stub[H_LANGUAGE] = stub_language(c, lang);
@@ -928,13 +1007,7 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
     char   g_jwt[320];
     static const char g_code[] = "gt7localauthcode0001";
     if (b->fetch_idtok && b->str_ctor && b->strdata) {
-      char payload[200], hb[80], pb[280];
-      int pn = snprintf(payload, sizeof payload,
-                        "{\"ver\":1,\"iss\":\"gt7-local\",\"env_iss_id\":256,\"duid\":\"0000000000000001\",\"sub\":\"%.16s\"}",
-                        online_id);
-      b64url(hb, "{\"alg\":\"RS256\",\"typ\":\"JWT\"}", 27);
-      b64url(pb, payload, (size_t)pn);
-      g_jn = snprintf(g_jwt, sizeof g_jwt, "%s.%s.sig", hb, pb);
+      g_jn = local_jwt(g_jwt, sizeof g_jwt, online_id);
       // stub text lives in a readable data page (code pages are execute-only): JWT at strdata, code at +0x180.
       fetch_id_stub = stub_fetch(c, base + b->str_ctor, base + b->strdata, (size_t)g_jn);
       fetch_code_stub = stub_fetch(c, base + b->str_ctor, base + b->strdata + 0x100, strlen(g_code));
@@ -952,11 +1025,11 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
       }
     }
 
-    if (code.n >= STUB_AREA_LEN) {
-      LOGE("patcher: PSN stubs do not fit (%zu bytes)", code.n);
+    if (code.n >= STUB_LEN(b)) {
+      LOGE("patcher: PSN stubs do not fit (%zu bytes, %zu of padding in this build)", code.n, STUB_LEN(b));
       return -1;
     }
-    if (!stub_area_free(pid, base + b->stub_area, code.b, code.n)) {
+    if (!stub_area_free(pid, base + b->stub_area, code.b, code.n, STUB_LEN(b))) {
       LOGW("patcher: the code padding at 0x%lx is in use (the offline patch is loaded?), PSN bypass not installed",
            (long)(base + b->stub_area));
       g_psn_refused = true;
@@ -1219,7 +1292,7 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out, const build_t **b
       int idx = detect_build(pid, base);
       if (idx == -1) continue;
       if (idx == -2) {
-        LOGE("patcher: this GT7 eboot is not a supported build (01.710.000 or 01.670.000), nothing was patched");
+        LOGE("patcher: this GT7 eboot is not a supported build (01.710.000, 01.690.000 or 01.670.000), nothing was patched");
         diag_warn("this GT7 build is not supported yet: send its eboot.bin and param.json with Report");
         notify("GT7 local server: unsupported game version, not patched");
         set_status("pid %d: unknown game build, not patched", pid);

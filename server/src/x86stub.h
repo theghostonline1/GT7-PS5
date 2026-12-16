@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #define STUB_AREA_LEN 0x1800
@@ -186,5 +187,69 @@ static inline size_t stub_entitlements(code_t *c, uint64_t real, uint64_t table)
   e32(c, ENT_FRAME);
   E(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C);  // pop r15, r14, r13, r12
   E(0x5B, 0x5D, 0xC3);              // pop rbx; pop rbp; ret
+  return at;
+}
+
+// sceNpAuthGetIdTokenV3(reqId, param*, idToken*): the token text goes into the third argument's buffer
+// (SceNpIdToken, a char array), as a self-consistent JWT (header.payload.sig); the game base64url-decodes
+// the payload and reads ver / iss / env_iss_id / duid. 1.710 and 1.670 never get here (their fetchers
+// are replaced), but a build without fetcher addresses does. A 1.700 console (13.40, 11-06) hit two
+// crashes in the old stub: it copied the text from right after the stub, and the game's code pages are
+// execute-only (SYSTEM_XO_VIOLATION), and it wrote through [rsi+0x10]/[rsi+0x18], which pointed at a
+// 0x80-byte buffer on the caller's stack (stack canary abort). The text is now stored with immediate
+// moves (nothing is read from the code page) into rdx only.
+static inline size_t b64url(char *out, const char *in, size_t n) {
+  static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  size_t o = 0;
+  for (size_t i = 0; i < n; i += 3) {
+    unsigned v = (unsigned char)in[i] << 16;
+    if (i + 1 < n) v |= (unsigned char)in[i + 1] << 8;
+    if (i + 2 < n) v |= (unsigned char)in[i + 2];
+    out[o++] = A[(v >> 18) & 63];
+    out[o++] = A[(v >> 12) & 63];
+    if (i + 1 < n) out[o++] = A[(v >> 6) & 63];
+    if (i + 2 < n) out[o++] = A[v & 63];
+  }
+  out[o] = 0;
+  return o;
+}
+
+// The JWT the id-token stubs hand out, NUL-terminated; returns its length.
+static inline int local_jwt(char *jwt, size_t n, const char *online_id) {
+  char payload[200], hb[80], pb[280];
+  int  pn = snprintf(payload, sizeof payload,
+                     "{\"ver\":1,\"iss\":\"gt7-local\",\"env_iss_id\":256,\"duid\":\"0000000000000001\","
+                     "\"sub\":\"%.16s\"}", online_id);
+  b64url(hb, "{\"alg\":\"RS256\",\"typ\":\"JWT\"}", 27);
+  b64url(pb, payload, (size_t)pn);
+  return snprintf(jwt, n, "%s.%s.sig", hb, pb);
+}
+
+static inline size_t stub_id_token(code_t *c, const char *online_id) {
+  char jwt[320];
+  int  jn = local_jwt(jwt, sizeof jwt, online_id);
+  size_t at = align16(c);
+  E(0x48, 0xB8);
+  e64(c, 0x100000000ULL);  // mov rax, 0x1_0000_0000 (lowest user pointer)
+  E(0x48, 0x39, 0xC2);     // cmp rdx, rax
+  E(0x0F, 0x82);           // jb done (no buffer)
+  size_t skip = c->n;
+  e32(c, 0);
+  // the text and its NUL, 8 bytes at a time: mov rax, imm64; mov [rdx+off], rax
+  for (int off = 0; off < jn + 1; off += 8) {
+    uint64_t v = 0;
+    memcpy(&v, jwt + off, (size_t)(jn + 1 - off) < 8 ? (size_t)(jn + 1 - off) : 8);
+    E(0x48, 0xB8);
+    e64(c, v);
+    if (off < 0x80) {
+      E(0x48, 0x89, 0x42, (uint8_t)off);
+    } else {
+      E(0x48, 0x89, 0x82);
+      e32(c, (uint32_t)off);
+    }
+  }
+  int32_t rel = (int32_t)(c->n - (skip + 4));
+  memcpy(c->b + skip, &rel, 4);
+  E(0x31, 0xC0, 0xC3);  // done: xor eax, eax; ret (success)
   return at;
 }
