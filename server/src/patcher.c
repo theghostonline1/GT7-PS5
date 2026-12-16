@@ -403,7 +403,10 @@ static const build_t g_builds[] = {
      {0x3f0bc00, 0x3f0bbf0, 0x3f0bc10, 0x3f0bb80, 0x3f0bbb0, 0x3f0bb90, 0x3f0bab0, 0x3f0bb00, 0x3f0baf0, 0x3f0bac0,
       0x3f0bca0, 0x3f0bbc0, 0x3f0bc40, 0x3f0bc30, 0x3f0bc70, 0x3f0bc60, 0x3f0bc20, 0x3f0bae0,
       0x3f0bc50, 0x3f0bc90, 0x3f0bbd0, 0x3f0bc80, 0x3f0bb70, 0x3f0cac0, 0x3f0cad0, 0x3f0bb10, 0x3f0baa0},
-     TRACE_1710, NTRACE_1710, 0x7157000, 0x6c0d0e0, 0xb10356, 0, 0, 0, 0xb50570, 0xb4fb10, 0x9a71e0, 0x6c0d380,
+     // strdata: the token/code text goes in the spare tail of the last writable page with the ring (bss ends
+     // at 0x7156ec8; the ring uses +0..0x810 and the NP callback slots +0xc00), like 1.670. 0x6c0d380 was inside
+     // a live 64-entry table (0xb8 each, lock at +0x2e00) at 0x6c0d140: the text overwrote its entries 3 and 4.
+     TRACE_1710, NTRACE_1710, 0x7157000, 0x6c0d0e0, 0xb10356, 0, 0, 0, 0xb50570, 0xb4fb10, 0x9a71e0, 0x7157880,
      CODE_1710, sizeof(CODE_1710) / sizeof(CODE_1710[0]), 0x6bfc290, 0x6bfc2c8, 0, false},
     // Text ends at 0x3f45c9c: 9056 bytes of padding. Bss ends at 0x7118850, so the ring is in the spare tail of
     // its 16 KiB page, and so is strdata. Fetchers: IdTokenCache/AuthCodeCache fetch -> 0xda94e0/0xe7fd70, which
