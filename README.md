@@ -59,7 +59,7 @@ every request itself. Nothing on disk is changed.
 ## Install
 
 Grab `GT7-PS5-PPSA99495.zip` and `gt7-server-0.2.2.elf` from the
-[latest release](https://theghostonline.dev/theghostonline/GT7-PS5/releases/latest).
+[latest release](https://github.com/theghostonline1/GT7-PS5/releases/latest).
 
 1. **Back up your saves.** Copy your GT7 save data somewhere safe first.
 2. **Install the app.** Unzip `GT7-PS5-PPSA99495.zip` into `/data/homebrew` and mount it like
@@ -95,7 +95,7 @@ and favorites. Likes work too. Everything you share stays on the PS5 in
 `/data/gt7-server/ugc/`.
 
 This part is new and hasn't been tested on a console yet. If sharing fails,
-[open an issue](https://theghostonline.dev/theghostonline/GT7-PS5/issues) with
+[open an issue](https://github.com/theghostonline1/GT7-PS5/issues) with
 `/data/gt7-server/server.log` attached.
 
 ## Your save
@@ -112,7 +112,7 @@ that folder (and `ugc/` next to it) before you update.
 - Payload log: `/data/gt7-server/server.log` on the PS5.
 - The game crashed with CE-108255-1 right after it was patched? Start it again.
   On 1.670 this happens on some starts; the next start has always worked.
-- Still stuck? [Open an issue](https://theghostonline.dev/theghostonline/GT7-PS5/issues)
+- Still stuck? [Open an issue](https://github.com/theghostonline1/GT7-PS5/issues)
   with your firmware and game version.
 
 ## Other firmware and game versions
@@ -137,7 +137,7 @@ The app in `app/gt7-server` runs on [PS5 React](https://github.com/half144/ps5-r
 
 If it brought your Gran Turismo 7 online, you can buy me a coffee.
 
-<a href="https://buymeacoffee.com/theghostonline"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" height="50"></a> <a href="https://ko-fi.com/theghostonline"><img src="https://theghostonline.dev/assets/img/kofi-button.png" alt="Support on Ko-fi" height="50"></a>
+<a href="https://buymeacoffee.com/theghostonline"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" height="50"></a> <a href="https://ko-fi.com/theghostonline"><img src="https://raw.githubusercontent.com/theghostonline1/.github/main/assets/kofi-button.png" alt="Support on Ko-fi" height="50"></a>
 
 Can't donate? A star or a bug report with your firmware and game version helps too.
 Every release gets posted on Discord, and it's the quickest place to get help: [#gran-turismo-7](https://discord.gg/hwn2TdJQgK).
