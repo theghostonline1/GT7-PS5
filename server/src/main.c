@@ -105,6 +105,9 @@ int main(int argc, char **argv) {
   }
   LOGI("listening on %s:%d", g_cfg.bind, g_cfg.port);
   claim_generation();
+  // Once this instance has the port. Saves are written by rename, so the copy is whole even if the
+  // previous instance is still finishing a write.
+  data_backup();
 
   if (g_cfg.patch_enabled) patcher_start();
   notify("GT7 local server %s on port %d", HS_VERSION, g_cfg.port);

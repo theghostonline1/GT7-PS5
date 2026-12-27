@@ -24,7 +24,7 @@ void patcher_start(void) {
 void patcher_status(char *out, size_t n) {
   snprintf(out, n, "not available in host builds");
 }
-void psn_identity(char online_id[17], uint64_t *account_id, char country[4]) {
+void psn_identity_derive(char online_id[17], uint64_t *account_id, char country[4]) {
   snprintf(online_id, 17, "%s", g_cfg.psn_online_id[0] ? g_cfg.psn_online_id : "GT7Driver");
   *account_id = strtoull(g_cfg.psn_account_id, NULL, 10);
   if (!*account_id) *account_id = 0x1000000000000001ULL;
@@ -846,8 +846,8 @@ int sceUserServiceInitialize(void *params);
 int sceUserServiceGetForegroundUser(int *user_id);
 int sceUserServiceGetUserName(int user_id, char *name, size_t size);
 
-// The identity used when the real NP calls fail: config values, else the PS5 user name.
-void psn_identity(char online_id[17], uint64_t *account_id, char country[4]) {
+// The identity derived from config values, else the PS5 user name (identity.c keeps the first one).
+void psn_identity_derive(char online_id[17], uint64_t *account_id, char country[4]) {
   memset(online_id, 0, 17);
   if (g_cfg.psn_online_id[0]) {
     snprintf(online_id, 17, "%s", g_cfg.psn_online_id);
