@@ -29,7 +29,8 @@ def start(binary, where, name, port, extra=''):
     d = where / name
     d.mkdir()
     cfg = d / 'config.ini'
-    cfg.write_text(f'port = {port}\ndata_dir = {d}\npatch = off\npsn_bypass = off\npsn_online_id = {name}\n{extra}')
+    cfg.write_text(f'port = {port}\ndata_dir = {d}\npatch = off\npsn_bypass = off\npsn_online_id = {name}\n'
+                   f'psn_account_id = {port}\n{extra}')
     p = subprocess.Popen([binary, str(cfg)], stdout=open(d / 'out.log', 'w'), stderr=subprocess.STDOUT)
     for _ in range(100):
         try:

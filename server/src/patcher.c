@@ -373,8 +373,13 @@ static const code_patch_t CODE_1700[] = {
 #endif
 
 static const build_t g_builds[] = {
-    // Text ends at 0x43aa18c: 7792 bytes of padding. The last writable page is full, so the ring and strdata are in the
-    // linker's padding after the read-only data (0x5b46b30 to 0x5b48000), made writable for the callbacks (ring_pad).
+    // Text ends at 0x43aa18c: 7792 bytes of padding for the stubs. The ring, slots and strdata go high in the big
+    // writable BSS segment (0x5b48000-0x758ff20), well above its file data (ends 0x6c743a8) and below its mem end.
+    // NOT in the small RW segment's tail (0x55dc000-0x5b48000): that whole segment is GNU_RELRO, so after relocation
+    // the loader re-protects it read-only. The first port put the ring/strdata/slots there with ring_pad; forcing the
+    // page writable and writing the callback slots + JWT clobbered relocated pointers and crashed the game (CE-108255-1)
+    // about 15 s after a clean patch, with no request reaching the server (a 1.690 report, 2026-12-17). ring_pad is off:
+    // the BSS segment is already writable, so there is no read-only page to override.
     {"01.690.000", SITES_1690, sizeof(SITES_1690) / sizeof(SITES_1690[0]), 0x43aa190,
      {0x5b41b80, 0x5b41b78, 0x5b41b88, 0x5b41b40, 0x5b41b58, 0x5b41b48, 0x5b41ad8, 0x5b41b00, 0x5b41af8, 0x5b41ae0,
       0x5b41bd0, 0x5b41b60, 0x5b41ba0, 0x5b41b98, 0x5b41bb8, 0x5b41bb0, 0x5b41b90, 0x5b41af0, 0x5b41ba8, 0x5b41bc8,
@@ -382,8 +387,8 @@ static const build_t g_builds[] = {
      {0x43a7880, 0x43a7870, 0x43a7890, 0x43a7800, 0x43a7830, 0x43a7810, 0x43a7730, 0x43a7780, 0x43a7770, 0x43a7740,
       0x43a7920, 0x43a7840, 0x43a78c0, 0x43a78b0, 0x43a78f0, 0x43a78e0, 0x43a78a0, 0x43a7760, 0x43a78d0, 0x43a7910,
       0x43a7850, 0x43a7900, 0x43a77f0, 0x43a8720, 0x43a8730, 0x43a7790, 0x43a7720},
-     TRACE_1690, NTRACE_1690, 0x5b47000, 0x70458f0, 0xd9ef25, 0, 0, 0, 0xb85020, 0xb857e0, 0x1c0bc0, 0x5b46c00,
-     CODE_1690, sizeof(CODE_1690) / sizeof(CODE_1690[0]), 0x703f798, 0x703f7d8, 0, true},
+     TRACE_1690, NTRACE_1690, 0x7584000, 0x70458f0, 0xd9ef25, 0, 0, 0, 0xb85020, 0xb857e0, 0x1c0bc0, 0x7580000,
+     CODE_1690, sizeof(CODE_1690) / sizeof(CODE_1690[0]), 0x703f798, 0x703f7d8, 0, false},
 #ifdef GT7_WIP_1700
     // 01.700.000 (US PPSA01317): ported from the eboot by tools/port_build.py. The refinement
     // fields are 0 (not found by automatic matching; safe, each is guarded) - online via the import hooks,
