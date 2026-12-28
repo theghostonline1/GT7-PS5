@@ -125,9 +125,13 @@ them to me in a DM on Discord, not in a public channel or an issue.
 ## Building
 
 ```sh
-make -C server                         # payload: ps5-payload-sdk v0.43+ with jansson
-scripts/package-console.sh <version>   # the payload and the source zip, in dist/
+make -C server                         # the payload
+make -C server test                    # the online API, on your computer
+scripts/package-console.sh <version>   # a release: the payload and the source zip, in dist/
 ```
+
+It needs [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) with jansson. For firmware 14.xx it has to be newer than
+v0.50; `scripts/check-firmware.py` says which firmwares a payload starts on.
 
 The app in `app/gt7-server` runs on [PS5 React](https://github.com/half144/ps5-react).
 `scripts/get-ps5-react.sh` fetches it and applies `app/ps5-react.patch`, then
