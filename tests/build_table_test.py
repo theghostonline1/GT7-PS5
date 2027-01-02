@@ -3,7 +3,7 @@
 
   python3 tests/build_table_test.py 1690 <folder of that build>   (needs capstone and unicorn)
 
-<dir> has eboot.bin and dynlib/eboot.json (PS5VR-repo tools/ps5_dynlib.py --out). Checks: every URL site's text, every
+<dir> has eboot.bin, and it or the folder above has dynlib/eboot.json (PS5VR-repo tools/ps5_dynlib.py --out). Checks: every URL site's text, every
 hook's and trace's PLT entry and GOT slot against each other and the import they are for, every code patch's original
 bytes and that its jumps land on an instruction, that no code but the PLT entries uses the hooks' GOT slots, the cache
 branch, the stub padding, that what we keep in the game's memory is in padding and not in something of the game's, and
@@ -69,7 +69,7 @@ def walk(o):
             walk(x)
 
 
-walk(json.loads((d / 'dynlib/eboot.json').read_text()))
+walk(json.loads(next(x for x in (d, d.parent) if (x / 'dynlib').is_dir()).joinpath('dynlib/eboot.json').read_text()))
 sites = re.findall(r'\{(0x[0-9a-f]+), T_(\w+), "(\w*)"\}', block('SITES'))
 texts = {'API': 'https://{service}.{stage}.{base_domain}/', 'STATIC': 'https://', 'PORTAL': 'https://'}
 wrong = [s for s in sites if not (at(int(s[0], 16), 9) or b'').startswith(b'https://') or
@@ -262,7 +262,7 @@ if ctor:
         try:
             u.emu_start(ctor, STOP, count=200000)
             b = bytes(u.mem_read(OUT, 0x40))
-            base = 8 if v in ('1670', '1690') else 0
+            base = 8 if v in ('1670', '1690', '1700') else 0
             size, cap = struct.unpack_from('<QQ', b, base + 0x10)
             ptr = struct.unpack_from('<Q', b, base)[0] if cap >= 16 else OUT + base
             ok = size == len(text_) and bytes(u.mem_read(ptr, size + 1)) == text_ + b'\0' and b[base + 0x20:] == b'\xee' * (0x20 - base)

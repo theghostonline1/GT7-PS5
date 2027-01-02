@@ -15,7 +15,7 @@ export const GAME = {
   server: {name: 'gt7-server', port: 8077, slot: 'gt7-server'},
   backend: null,
   titles: [{id: 'PPSA01316', label: 'Gran Turismo 7'}, {id: 'PPSA01317', label: 'Gran Turismo 7 (USA)'}],
-  builds: ['01.710.000', '01.690.000', '01.670.000'],
+  builds: ['01.710.000', '01.700.000', '01.690.000', '01.670.000'],
   buildNote: {},
   // signin.c: patched is not signed in. proof: a server that doesn't say it (0.2.2 and older) isn't reported as working.
   state: {key: 'signIn', label: 'Game', online: /^signed in$/, offline: /^not signed in$/, error: 'errorCode', proof: true},

@@ -50,8 +50,9 @@ every request itself. Nothing on disk is changed.
 
 - A jailbroken PS5 that loads payloads (tested with Payload Manager 0.6.1 on 13.60,
   and with elfldr on 12.40)
-- Gran Turismo 7 version 01.710.000 (EU `PPSA01316` or US `PPSA01317`), or
-  01.690.000 or 01.670.000 (EU). 1.690 isn't confirmed to sign in yet
+- Gran Turismo 7 version 01.710.000 (EU `PPSA01316` or US `PPSA01317`),
+  01.700.000 (US), or 01.690.000 or 01.670.000 (EU). 1.700 and 1.690 aren't
+  confirmed to sign in yet
 - Firmware 5.50 to 14.42. It's only been tested on the ones named above, and the server file up to
   0.2.3 doesn't start on 14.xx
 - Using the offline patch in ps-patch-system? Turn its Offline mode off before

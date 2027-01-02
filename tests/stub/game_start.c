@@ -145,6 +145,12 @@ static proc_t *spawn(const build_t *b, int64_t at, int64_t link_after) {
     memcpy(img(p, b->plt[i] + 7), &idx, 4);
     put64(p, b->got[i], (uint64_t)(BASE + b->plt[i] + 6));  // not bound: back into the PLT entry
   }
+  for (int i = 0; i < b->ntrace; i++) {
+    int32_t rel = (int32_t)(b->trace[i].got - (b->trace[i].plt + 6));
+    if (*img(p, b->trace[i].plt)) continue;
+    memcpy(img(p, b->trace[i].plt), "\xFF\x25", 2);
+    memcpy(img(p, b->trace[i].plt + 2), &rel, 4);
+  }
   intptr_t text = (b->stub_area + PAGE - 1) & ~(intptr_t)(PAGE - 1);
   lo &= ~(intptr_t)(PAGE - 1);
   hi = (hi + PAGE) & ~(intptr_t)(PAGE - 1);
@@ -430,6 +436,28 @@ int main(int argc, char **argv) {
         good_start(two, "second start");
         if (crash == 300) check("the log says the first one ended while it was being linked", logged("ended before the console was done linking it"));
       }
+
+    // 2b. The stubs fit in this version's padding, also with the longest name, and tracing never costs the sign-in: what
+    // doesn't fit isn't traced (1.700 has 3664 bytes of padding).
+    for (int trace = 0; trace < 2; trace++) {
+      reset("%s, the longest name, trace %s", b->version, trace ? "on" : "off");
+      snprintf(g_cfg.psn_online_id, sizeof(g_cfg.psn_online_id), "Sixteen_Letters_");
+      g_cfg.trace = trace;
+      proc_t *p = spawn(b, 10 * MS, 560 * MS);
+      play(4000 * MS);
+      good_start(p, "start");
+      size_t bytes = 0;
+      char  *at = strstr(g_log, " bytes of PSN stubs");
+      while (at && at > g_log && at[-1] != ' ') at--;
+      check("the log says how many bytes the stubs take", at && sscanf(at, "%zu", &bytes) == 1 && bytes);
+      check("they fit in the padding", bytes < STUB_LEN(b));
+      int traced = 0;
+      for (int i = 0; i < b->ntrace; i++) traced += img(p, b->trace[i].plt)[0] == 0xE9;
+      check("imports are traced only when that is on", trace ? traced > 0 || !b->ring : !traced);
+      printf("%s: %zu bytes of stubs in %zu, %d of %d imports traced\n", b->version, bytes, STUB_LEN(b), traced, b->ntrace);
+      snprintf(g_cfg.psn_online_id, sizeof(g_cfg.psn_online_id), "TestPlayer");
+      g_cfg.trace = false;
+    }
 
     // 3. An entry the patcher can't use (other bytes in it): that import goes through its slot, after the linker.
     for (int shift = 0; shift < 8; shift++) {

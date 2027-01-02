@@ -326,9 +326,10 @@ static const code_patch_t CODE_1690[] = {
      {0xc7, 0x83, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90}, "downloader: type1 decided per response"},
 };
 
-// 01.700.000 (US PPSA01317) is unfinished: its code addresses (token fetchers, channel, config keys) were never found
-// and it has never signed in on a console, so release builds leave it out (docs/1700-PORT-STATUS.md).
-#ifdef GT7_WIP_1700
+// 01.700.000 (US PPSA01317), eboot sha1 124be0cc...1834aed421. Sites, imports, issuer and stub area by tools/port_build.py; the code
+// addresses from 1.690, which is built the same way: the fetchers, the string constructor and the cache branch are the same
+// instructions there, login is the only function with the channel label, and the keys are FilterType1's (vtable 0x595c408:
+// decode 0x6f70b0, encode 0x6f5900). Checked against the eboot, it has not run on a console yet.
 static const site_t SITES_1700[] = {
     {0x4b2302b, T_STATIC, "championship"}, {0x4b2308d, T_API, "milestone"}, {0x4b23124, T_API, "save"},
     {0x4b578d7, T_API, "auth"}, {0x4b5792c, T_API, "discover"}, {0x4b72786, T_API, "collection"},
@@ -377,9 +378,13 @@ static const trace_t TRACE_1700[] = {
 };
 #define NTRACE_1700 (sizeof(TRACE_1700) / sizeof(TRACE_1700[0]))
 
+// Login is 0xe80c90. The temporary string is zeroed at 0xe80d69, the host is assigned back by 0xe80dda.
 static const code_patch_t CODE_1700[] = {
+    {0xe80d28, 1, {0x04}, {0x03}, "channel scheme wss -> ws"},
+    {0xe80d81, 5, {0xe8, 0x4a, 0x05, 0x1d, 0xff}, {0xe9, 0x54, 0x00, 0x00, 0x00}, "channel host = API host"},  // jmp 0xe80dda
+    {0x3c5c8a9, 13, {0x83, 0xbb, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x85, 0x66, 0x02, 0x00, 0x00},
+     {0xc7, 0x83, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90}, "downloader: type1 decided per response"},
 };
-#endif
 
 static const build_t g_builds[] = {
     // Text ends at 0x43aa18c: 7792 bytes of padding for the stubs. The writable memory ends at 0x758ff20, 224 bytes before
@@ -398,16 +403,17 @@ static const build_t g_builds[] = {
       0x43a7850, 0x43a7900, 0x43a77f0, 0x43a8720, 0x43a8730, 0x43a7790, 0x43a7720},
      TRACE_1690, NTRACE_1690, 0, 0x70458f0, 0xd9ef25, 0, 0, 0, 0xb85020, 0xb857e0, 0x1c0bc0, 0x55da000,
      CODE_1690, sizeof(CODE_1690) / sizeof(CODE_1690[0]), 0x703f798, 0x703f7d8, 0, false, 0x758ff40},
-#ifdef GT7_WIP_1700
-    // 01.700.000 (US PPSA01317): ported from the eboot by tools/port_build.py. The refinement
-    // fields are 0 (not found by automatic matching; safe, each is guarded) - online via the import hooks,
-    // and the stub padding is tight (3664 bytes). NOT yet confirmed online on a 1.700 console.
+    // Text ends at 0x41eb1ac: 3664 bytes of padding, the least of all builds. The writable memory ends at 0x73c6d20; the rest
+    // of its page has the sign-in text (+0x20), the ring (0x73c7000, to +0x810) and the callback slots (+0xC00).
     {"01.700.000", SITES_1700, sizeof(SITES_1700) / sizeof(SITES_1700[0]), 0x41eb1b0,
-     {0x5979408, 0x5979400, 0x5979410, 0x59793c8, 0x59793e0, 0x59793d0, 0x5979360, 0x5979388, 0x5979380, 0x5979368, 0x5979458, 0x59793e8, 0x5979428, 0x5979420, 0x5979440, 0x5979438, 0x5979418, 0x5979378, 0x5979430, 0x5979450, 0x59793f0, 0x5979448, 0x59793c0, 0x5979b58, 0x5979b60, 0x5979390, 0x5979358},
-     {0x41e88b0, 0x41e88a0, 0x41e88c0, 0x41e8830, 0x41e8860, 0x41e8840, 0x41e8760, 0x41e87b0, 0x41e87a0, 0x41e8770, 0x41e8950, 0x41e8870, 0x41e88f0, 0x41e88e0, 0x41e8920, 0x41e8910, 0x41e88d0, 0x41e8790, 0x41e8900, 0x41e8940, 0x41e8880, 0x41e8930, 0x41e8820, 0x41e9750, 0x41e9760, 0x41e87c0, 0x41e8750},
-     TRACE_1700, NTRACE_1700, 0x73c7000, 0x6e7c730, 0x0, 0, 0, 0, 0x0, 0x0, 0x0, 0x73c6d40,
-     CODE_1700, sizeof(CODE_1700) / sizeof(CODE_1700[0]), 0x0, 0x0, 3664, false, 0},
-#endif
+     {0x5979408, 0x5979400, 0x5979410, 0x59793c8, 0x59793e0, 0x59793d0, 0x5979360, 0x5979388, 0x5979380, 0x5979368,
+      0x5979458, 0x59793e8, 0x5979428, 0x5979420, 0x5979440, 0x5979438, 0x5979418, 0x5979378, 0x5979430, 0x5979450,
+      0x59793f0, 0x5979448, 0x59793c0, 0x5979b58, 0x5979b60, 0x5979390, 0x5979358},
+     {0x41e88b0, 0x41e88a0, 0x41e88c0, 0x41e8830, 0x41e8860, 0x41e8840, 0x41e8760, 0x41e87b0, 0x41e87a0, 0x41e8770,
+      0x41e8950, 0x41e8870, 0x41e88f0, 0x41e88e0, 0x41e8920, 0x41e8910, 0x41e88d0, 0x41e8790, 0x41e8900, 0x41e8940,
+      0x41e8880, 0x41e8930, 0x41e8820, 0x41e9750, 0x41e9760, 0x41e87c0, 0x41e8750},
+     TRACE_1700, NTRACE_1700, 0x73c7000, 0x6e7c730, 0xe85655, 0, 0, 0, 0xf26920, 0xf270e0, 0x176dd0, 0x73c6d40,
+     CODE_1700, sizeof(CODE_1700) / sizeof(CODE_1700[0]), 0x6e6b6b8, 0x6e6b6f8, 3664, false, 0},
     // Text ends at 0x3f0e72c: 6356 bytes of padding (the offline patch uses them for its own code).
     // GOT slots from ps5_dynlib.py. The writable memory ends at 0x7156ec8; the rest of its page has the ring (to +0x810),
     // the sign-in text (+0x880) and the callback slots (+0xC00). The text was at 0x6c0d380 up to 0.2.3, in a table of 64
@@ -1266,8 +1272,14 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
     } else if (g_cfg.trace && b->ntrace) {
       int prot = kernel_get_vmem_protection(pid, base + b->ring, 0x1000);
       if (prot > 0 && (prot & PROT_WRITE)) {
-        for (int i = 0; i < b->ntrace && i < 64; i++) tstub[i] = stub_trace(c, base + b->trace[i].got, base + b->ring, (uint32_t)i, b->trace[i].deref);
-        ntrace = b->ntrace < 64 ? b->ntrace : 64;
+        for (; ntrace < b->ntrace && ntrace < 64; ntrace++) {  // as many as the padding has room for after the stubs
+          size_t before = code.n;
+          tstub[ntrace] = stub_trace(c, base + b->trace[ntrace].got, base + b->ring, (uint32_t)ntrace, b->trace[ntrace].deref);
+          if (code.n < STUB_LEN(b)) continue;
+          code.n = before;
+          LOGW("patcher: room to trace %d of %d imports in game version %s", ntrace, b->ntrace, b->version);
+          break;
+        }
       } else {
         LOGW("patcher: trace ring page 0x%lx has protection %d, not tracing", (long)(base + b->ring), prot);
       }
@@ -1517,7 +1529,7 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out, const build_t **b
       int idx = detect_build(pid, base);
       if (idx == -1) continue;
       if (idx == -2) {
-        LOGE("patcher: this GT7 eboot is not a supported build (01.710.000, 01.690.000 or 01.670.000), nothing was patched");
+        LOGE("patcher: this GT7 eboot is not a supported build (01.710.000, 01.700.000, 01.690.000 or 01.670.000), nothing was patched");
         diag_warn("this GT7 build is not supported yet: send its eboot.bin and param.json with Report");
         notify("GT7 local server: unsupported game version, not patched");
         set_status("pid %d: unknown game build, not patched", pid);
