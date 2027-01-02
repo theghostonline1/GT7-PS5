@@ -3,7 +3,8 @@
 #
 #   make                 PS5 payload, gt7-server.elf (ps5-payload-sdk v0.43+ with the jansson port)
 #   make host            the same server for macOS/Linux, build/gt7-server-host (patcher off)
-#   make test            the online API on this computer: Showcase and a lobby shared by two servers
+#   make test            on this computer: game starts on a simulated console (the patcher), then the online API
+#                        (Showcase and a lobby shared by two servers)
 #
 # A payload only starts on firmwares its SDK knows (scripts/check-firmware.py). 14.xx needs ps5-payload-sdk newer than
 # v0.50: its master at dfcd88c5 or the first release after it, with the ports linked in.
@@ -43,7 +44,13 @@ $(HOST): $(DEPS)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(HOST_CFLAGS) -o $@ $(SRCS) $(HOST_LDFLAGS) -ljansson -lpthread
 
-test: $(HOST)
+# The patcher itself, built against a simulated console (../tests/stub/console has its headers).
+build/game-start: ../tests/stub/game_start.c $(wildcard ../tests/stub/console/*/*.h) $(DEPS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -I../tests/stub/console $(HOST_CFLAGS) -o $@ $<
+
+test: $(HOST) build/game-start
+	build/game-start
 	python3 -I ../tests/run.py $(abspath $(HOST))
 
 clean:

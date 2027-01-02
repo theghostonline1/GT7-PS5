@@ -126,7 +126,7 @@ them to me in a DM on Discord, not in a public channel or an issue.
 
 ```sh
 make -C server                         # the payload
-make -C server test                    # the online API, on your computer
+make -C server test                    # game starts on a simulated console and the online API, on your computer
 scripts/package-console.sh <version>   # a release: the payload and the source zip, in dist/
 ```
 

@@ -488,6 +488,8 @@ static char g_title[10] = "PPSA01316";  // the running game's title (EU or US)
 // zeros or stale pages and writes don't land, so the patcher waits (console 11-16).
 static bool g_game_stopped;
 
+// The newest GT7 process: one that crashed stays in the list while the console writes its crash report, and the game can
+// be started again meanwhile.
 static pid_t find_game(void) {
   int    mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
   size_t size = 0;
@@ -495,8 +497,9 @@ static pid_t find_game(void) {
   size += 32 * sizeof(struct kinfo_proc);
   char *buf = malloc(size);
   if (!buf) return -1;
-  pid_t found = -1;
-  int   seen = 0;
+  pid_t          found = -1;
+  struct timeval started = {0, 0};
+  int            seen = 0;
   if (sysctl(mib, 4, buf, &size, NULL, 0) != 0) {
     set_status("process scan failed: %s", strerror(errno));
   } else {
@@ -510,12 +513,14 @@ static pid_t find_game(void) {
       int rc = sceKernelGetAppInfo(ki->ki_pid, &info);
       seen++;
       if (rc == 0 && (!strncmp(info.title_id, g_cfg.title_id, 9) || !strncmp(info.title_id, "PPSA01317", 9))) {
+        if (found > 0 && !timercmp(&ki->ki_start, &started, >)) continue;
         found = ki->ki_pid;
+        started = ki->ki_start;
         g_game_stopped = ki->ki_stat == SSTOP;
         snprintf(g_title, sizeof(g_title), "%.9s", info.title_id);
-        break;
+        continue;
       }
-      set_status("waiting for GT7; eboot.bin pid %d has title \"%.9s\"", ki->ki_pid, info.title_id);
+      if (found < 0) set_status("waiting for GT7; eboot.bin pid %d has title \"%.9s\"", ki->ki_pid, info.title_id);
     }
     if (!seen && found < 0) set_status("waiting for GT7; no game running");
   }
@@ -598,8 +603,15 @@ static int detect_build(pid_t pid, intptr_t base) {
 // ---------------------------------------------------------------- PSN bypass
 // Before the online flow reaches the API it needs PSN: the sign-in state, the online id, the account id
 // and country, a PSN auth code for auth/sign_in, PS Plus and reachability. With the console off PSN
-// these fail. The game's GOT slots for those imports are pointed at small stubs written into the
-// unused tail of its last code page. Only the game's own calls go through these slots.
+// these fail. The game's PLT entries for those imports are turned into jumps to small stubs written into the unused
+// tail of its last code page. Every call the game makes to them goes through these entries: no other code of the game
+// uses their GOT slots (tests/build_table_test.py checks that in a build's eboot).
+//
+// The slots themselves are left alone. The console's linker fills them in the first second of a start, library by
+// library. Their segment is read-only: the linker opens it for each library and closes it again. Writing a slot
+// takes the same (mem_write), so a write of ours could close the segment under the linker: "rtld reloc_jmpslot
+// copyout() failed", and the game dies with PRX_PROCESS_STARTUP_FAILURE or PRX_RUNTIME_ERROR. Versions up to 0.2.3
+// did that, and every few starts one crashed. tests/stub/game_start.c plays such starts.
 
 static size_t stub_return(code_t *c, uint32_t value) {
   size_t at = align16(c);
@@ -894,6 +906,7 @@ static int psn_user_id(void) {
 static pid_t    g_hooked_pid = -1;
 static uint32_t g_trace_seen;
 static intptr_t g_stub_addr[NHOOKS];
+static bool     g_plt_done[NHOOKS];  // the import's PLT entry jumps to its stub
 static bool     g_psn_refused;  // stub area taken (offline patch loaded): no PSN bypass for this pid
 static bool     g_planted;      // the sign_in id-token/auth-code strings have been planted + patched
 static intptr_t g_plant_addr;   // code-cave address (after the stubs) where the planted strings live
@@ -944,8 +957,82 @@ static bool stub_area_free(pid_t pid, intptr_t addr, const uint8_t *code, size_t
   return true;
 }
 
-// Writes the stubs once per game process and (re)points the GOT slots at them. Safe to call on every
-// tick: a slot the dynamic linker rebinds is pointed back. Returns the number of slots set.
+// How far the console's linker is with this game: how many of the hooked imports' slots hold a bound address. Until the
+// linker has been there a slot points back into the game's own code (its PLT entry).
+#define LINK_SETTLE_US (1000 * 1000)
+static int     g_bound, g_nslots;
+static int64_t g_found_at;   // when the patcher found this game
+static int64_t g_linked_at;  // when all of them were bound; 0: not yet
+
+static void link_watch(pid_t pid, intptr_t base, const build_t *b) {
+  if (g_linked_at) return;
+  intptr_t lo = 0, hi = 0;
+  for (size_t i = 0; i < NHOOKS; i++) {
+    if (!b->got[i]) continue;
+    if (!lo || b->got[i] < lo) lo = b->got[i];
+    if (b->got[i] > hi) hi = b->got[i];
+  }
+  intptr_t slot[0x1000 / sizeof(intptr_t)];
+  size_t   n = (size_t)(hi - lo) + sizeof(intptr_t);
+  if (n > sizeof(slot) || mem_read(pid, base + lo, slot, n)) return;
+  g_bound = g_nslots = 0;
+  for (size_t i = 0; i < NHOOKS; i++) {
+    if (!b->got[i]) continue;
+    intptr_t to = slot[(size_t)(b->got[i] - lo) / sizeof(intptr_t)];
+    g_nslots++;
+    if (to && (to < base || to >= base + b->stub_area)) g_bound++;
+  }
+  if (g_bound < g_nslots) return;
+  g_linked_at = now_micros();
+  LOGI("patcher: the console is done linking the game's PSN imports (%d), %lld ms after the game was found", g_nslots,
+       (long long)(g_linked_at - g_found_at) / 1000);
+}
+
+// Turns the PLT entries into jumps to the stubs. Returns how many are.
+static int plt_hooks(pid_t pid, intptr_t base, const build_t *b) {
+  int done = 0;
+  for (size_t i = 0; i < NHOOKS; i++) {
+    if (!g_stub_addr[i]) continue;
+    intptr_t at = base + b->plt[i];
+    uint8_t  cur[6], jmp[5] = {0xE9};
+    int32_t  rel = (int32_t)(g_stub_addr[i] - (at + 5));
+    memcpy(jmp + 1, &rel, 4);
+    if (mem_read(pid, at, cur, sizeof(cur))) continue;
+    memcpy(&rel, cur + 1, 4);
+    intptr_t to = b->plt[i] + 5 + rel;  // a jump into the stub area is from a gt7-server that was loaded before this one
+    bool     ours = cur[0] == 0xE9 && to >= b->stub_area && to < b->stub_area + (intptr_t)STUB_LEN(b);
+    if (!memcmp(cur, jmp, 5)) {
+      g_plt_done[i] = true;
+    } else if (!ours && (cur[0] != 0xFF || cur[1] != 0x25)) {
+      LOGW("patcher: PLT entry of %s holds unexpected bytes, using its GOT slot once the game is linked", HOOK_NAMES[i]);
+    } else if (code_write(pid, at, jmp, sizeof(jmp)) == 0) {
+      g_plt_done[i] = true;
+    } else {
+      LOGE("patcher: patching the PLT entry of %s failed, using its GOT slot once the game is linked", HOOK_NAMES[i]);
+    }
+    done += g_plt_done[i];
+  }
+  return done;
+}
+
+// For an import whose PLT entry couldn't be patched: its GOT slot, and only when the linker has been done for a while.
+// The callback and NAT hooks run the real function through their slot, so they have no such second way.
+static int slot_hooks(pid_t pid, intptr_t base, const build_t *b) {
+  int set = 0;
+  if (!g_linked_at || now_micros() - g_linked_at < LINK_SETTLE_US) return 0;
+  for (size_t i = 0; i < NHOOKS; i++) {
+    if (!g_stub_addr[i] || g_plt_done[i] || i == H_CHECK_CALLBACK || i == H_NAT_INFO) continue;
+    intptr_t slot = base + b->got[i], now = 0;
+    if (mem_read(pid, slot, &now, sizeof(now)) || now == g_stub_addr[i]) continue;
+    if (mem_write(pid, slot, &g_stub_addr[i], sizeof(intptr_t))) continue;
+    set++;
+    LOGI("patcher: GOT slot of %s -> stub (was 0x%lx)", HOOK_NAMES[i], (long)now);
+  }
+  return set;
+}
+
+// Writes the stubs once per game process and leads the game's PSN calls to them. Safe to call on every tick. Returns
+// the number of GOT slots set, -1 when the stubs couldn't be written.
 static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
   if (!g_cfg.psn_bypass) return 0;
   if (g_hooked_pid != pid) {
@@ -1071,25 +1158,10 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
       if (fd == 2) LOGI("patcher: id-token/auth-code fetchers redirected to local string builders");
       else LOGW("patcher: redirected only %d of 2 fetchers", fd);
     }
-    // Every call the game makes to these imports goes through its PLT entry. Turning the entry into a
-    // direct jump to the stub means the lazy binder writing the GOT slot back no longer matters.
-    int plt_done = 0;
-    for (size_t i = 0; i < NHOOKS; i++) {
-      if (!g_stub_addr[i]) continue;
-      intptr_t at = base + b->plt[i];
-      uint8_t  cur[6], jmp[5] = {0xE9};
-      int32_t  rel = (int32_t)(g_stub_addr[i] - (at + 5));
-      memcpy(jmp + 1, &rel, 4);
-      if (mem_read(pid, at, cur, sizeof(cur))) continue;
-      if (!memcmp(cur, jmp, 5)) { plt_done++; continue; }
-      if (cur[0] != 0xFF || cur[1] != 0x25) {
-        LOGW("patcher: PLT entry of %s holds unexpected bytes, using its GOT slot only", HOOK_NAMES[i]);
-        continue;
-      }
-      if (code_write(pid, at, jmp, sizeof(jmp)) == 0) plt_done++;
-      else LOGE("patcher: patching the PLT entry of %s failed", HOOK_NAMES[i]);
-    }
-    LOGI("patcher: %d of %d PLT entries jump to the stubs%s", plt_done, NHOOKS,
+    memset(g_plt_done, 0, sizeof(g_plt_done));
+    int plt_done = plt_hooks(pid, base, b), plt_all = 0;
+    for (size_t i = 0; i < NHOOKS; i++) plt_all += g_stub_addr[i] != 0;
+    LOGI("patcher: %d of %d PLT entries jump to the stubs%s", plt_done, plt_all,
          have_slots ? ", NP callbacks delivered" : ", no writable slot page: NP callbacks not delivered");
     int traced = 0;
     for (int i = 0; i < ntrace; i++) {
@@ -1173,23 +1245,8 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
     }
   }
 
-  int set = 0;
-  for (size_t i = 0; i < NHOOKS; i++) {
-    // The callback and NAT hooks run the real function through this GOT slot: PLT entry only.
-    if (!g_stub_addr[i] || i == H_CHECK_CALLBACK || i == H_NAT_INFO) continue;
-    intptr_t slot = base + b->got[i], now = 0;
-    if (mem_read(pid, slot, &now, sizeof(now))) continue;
-    if (now == g_stub_addr[i]) continue;
-    if (mem_write(pid, slot, &g_stub_addr[i], sizeof(intptr_t)) == 0) {
-      set++;
-      bool early = now >= base && now < base + b->stub_area;
-      LOGI("patcher: %s -> stub (was 0x%lx, %s)", HOOK_NAMES[i], (long)now,
-           early ? "not called yet" : "already called before the hook");
-    } else {
-      LOGD("patcher: hooking %s failed (the PLT entry still jumps to the stub)", HOOK_NAMES[i]);
-    }
-  }
-  return set;
+  link_watch(pid, base, b);
+  return slot_hooks(pid, base, b);
 }
 
 // ---------------------------------------------------------------- push channel
@@ -1346,7 +1403,15 @@ static void verify_patch(pid_t pid, intptr_t base, const build_t *b) {
   }
 }
 
+// What the log should say about a game that went away: whether the console was still linking it.
+static void game_over(pid_t pid) {
+  diag_game(0, NULL);
+  if (g_hooked_pid == pid && !g_linked_at)
+    LOGW("patcher: pid %d ended before the console was done linking it (%d of %d PSN imports bound)", pid, g_bound, g_nslots);
+}
+
 #define MAX_ATTEMPTS 3
+#define EARLY_US     (15 * 1000000)  // a game this young is looked after every 20 ms, later every 100 ms
 
 static void *patcher_main(void *arg) {
   (void)arg;
@@ -1359,14 +1424,14 @@ static void *patcher_main(void *arg) {
   for (;;) {
     pid_t pid = find_game();
     if (pid <= 0) {
-      if (handled > 0) diag_game(0, NULL);
+      if (handled > 0) game_over(handled);
       handled = -1;
       base = 0;
       usleep(50 * 1000);  // catch a new game early: its first PSN calls come within a second
       continue;
     }
     if (pid != handled) {
-      if (handled > 0) diag_game(0, NULL);
+      if (handled > 0) game_over(handled);
       diag_sites_clear();
       diag_game(pid, g_title);
       handled = pid;
@@ -1375,6 +1440,9 @@ static void *patcher_main(void *arg) {
       g_plant_addr = 0;
       g_code_done = 0;
       g_keys_done = false;
+      g_bound = g_nslots = 0;
+      g_linked_at = 0;
+      g_found_at = now_micros();
       ticks = 0;
       base = 0;
       build = NULL;
@@ -1404,21 +1472,16 @@ static void *patcher_main(void *arg) {
         notify("GT7 local server: game not patched, see server.log");
       }
     }
+    // Back to find_game() after every pass, also for a young game: when it crashes in its first seconds the next one has to
+    // be patched before its own first PSN calls, or it stays offline.
+    bool early = now_micros() - g_found_at < EARLY_US;
     if (base && build) {
-      // The dynamic linker binds slots lazily and can write a slot back right after it was hooked
-      // (a call in flight). For the first seconds, put them back every few milliseconds.
-      int64_t until = now_micros() + 15 * 1000000;
-      do {
-        psn_hooks(pid, base, build);
-        channel_prep(pid, base, build);
-        trace_poll(pid, base, build);
-        usleep(5 * 1000);
-      } while (ticks == 0 && now_micros() < until);
-      trace_poll(pid, base, build);
+      psn_hooks(pid, base, build);
       channel_prep(pid, base, build);
-      if (++ticks % 50 == 0) verify_patch(pid, base, build);
+      trace_poll(pid, base, build);
+      if (!early && ++ticks % 50 == 0) verify_patch(pid, base, build);
     }
-    usleep(100 * 1000);
+    usleep(early && base ? 20 * 1000 : 100 * 1000);
   }
   return NULL;
 }

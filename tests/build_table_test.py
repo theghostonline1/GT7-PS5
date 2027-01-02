@@ -5,8 +5,9 @@
 
 <dir> has eboot.bin and dynlib/eboot.json (PS5VR-repo tools/ps5_dynlib.py --out). Checks: every URL site's text, every
 hook's and trace's PLT entry and GOT slot against each other and the import they are for, every code patch's original
-bytes and that its jumps land on an instruction, the cache branch, the stub padding, where the ring and the stub text
-go, and runs the game's std::string constructor in Unicorn on the token text as the fetcher stub calls it."""
+bytes and that its jumps land on an instruction, that no code but the PLT entries uses the hooks' GOT slots, the cache
+branch, the stub padding, where the ring and the stub text go, and runs the game's std::string constructor in Unicorn on
+the token text as the fetcher stub calls it."""
 import base64, hashlib, json, re, struct, sys
 from pathlib import Path
 import capstone
@@ -77,6 +78,16 @@ check(f'{len(sites)} URL sites hold their templates', len(sites) == 30 and not w
 pairs = [(p, g) for p, g in zip(plt, got)]
 check(f'{len(pairs)} hooks: PLT entry and GOT slot of the same import',
       len(got) == len(plt) == 27 and all(p in imports and imports[p][0] == g for p, g in pairs))
+# The patcher changes the PLT entries and leaves the slots to the console's linker, so a call that read its slot directly
+# would miss its stub: no other instruction may have one of them as its [rip + offset].
+text, others = loads[0], []
+code = elf[text[2]:text[2] + text[5]]
+for m in re.finditer(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', code, re.S):
+    end = text[3] + m.start() + 5
+    to = end + int.from_bytes(m.group(1), 'little', signed=True)
+    if got[0] - 0x1000 < to < got[0] + 0x1000 and to in got and end - 6 not in plt:
+        others.append(hex(end))
+check('hooks: only their PLT entries use the GOT slots', not others, ' '.join(others))
 ref = re.search(r'\{"01\.710\.000".*?\{([^}]*)\},\s*\{([^}]*)\}', src, re.S)
 r710 = {}
 j = ROOT / 'dumps/1.710/dynlib/eboot.json'
