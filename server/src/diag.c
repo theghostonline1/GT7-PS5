@@ -7,7 +7,8 @@
 //   GET  /__status    JSON: this payload (version, uptime, firmware, its ELF in Payload Manager with
 //                     size and sha256), the data folder with sizes (empty files named), the game the
 //                     patcher found (title, version, region, where its files are mounted from, the
-//                     eboot's sha256, dump or package), the patcher's timeline and per-site results,
+//                     eboot's sha256, dump or package, the system libraries its folder brings along and
+//                     whose copies it runs with), the patcher's timeline and per-site results,
 //                     warnings, game-specific state, the last requests (non-2xx bodies kept) and log
 //                     lines, the loader's kernel lines, what the kernel said when the game ended, and how the
 //                     console's own last start of the game went (launch: a start it refused, with its code).
@@ -54,10 +55,12 @@
 #define KEEP_CRASHES 6
 #define START_LINES 24 // kernel lines kept about the console's start of the game
 #define TAIL_MAX (1024 * 1024)
+#define FAKE_FILES 64  // files listed of a folder with system libraries for the game
+#define HASH_MAX (64 * 1024 * 1024LL)  // a file in there that is bigger is listed without its sha256
 
 static pthread_mutex_t g_dl = PTHREAD_MUTEX_INITIALIZER;
 
-static char g_name[64], g_version[32], g_data[512], g_log[600], g_slots[256], g_titles[256];
+static char g_name[64], g_version[32], g_data[512], g_log[600], g_slots[256], g_titles[256], g_libs[256];
 static int64_t g_started;
 
 static char     g_lines[LINES][LINE_LEN];
@@ -267,6 +270,7 @@ void diag_log_line(const char *stamp, const char *level, const char *msg) {
 
 void diag_keep(const char *prefix) { snprintf(g_keep, sizeof(g_keep), "%s", prefix); }
 void diag_on_crash(void (*fill)(FILE *f)) { g_crash_fill = fill; }
+void diag_libs(const char *names) { snprintf(g_libs, sizeof(g_libs), "%s", names); }
 
 void diag_request(const char *peer, const char *method, const char *path, const char *query, size_t in, int status,
                   long ms, size_t bytes, const char *body, size_t body_len) {
@@ -563,6 +567,109 @@ static const char *title_name(json_t *param) {
 
 static void eboot_magic(const char *path, char out[9]);
 
+// A game's folder can bring its own copies of the console's libraries, in fakelib (or fakelib2). Loaders like
+// ShadowMount lay them over the console's when the game starts, also from a folder of their own. What the game then
+// runs with is in its sandbox, /mnt/sandbox/<title>_000/<a random name>/common/lib.
+
+// {name, size, sha256} of a file, or its error.
+static json_t *lib_file(const char *dir, const char *name) {
+  char cp[700], p[1000], clean[128], sha[65];
+  struct stat st;
+  snprintf(cp, sizeof(cp), "%s/%s", dir, name);
+  copy_clean(clean, sizeof(clean), name, strlen(name));
+  if (stat(diag_path(cp, p, sizeof(p)), &st)) return json_pack("{s:s, s:s}", "name", clean, "error", strerror(errno));
+  if (!S_ISREG(st.st_mode)) return json_pack("{s:s, s:s}", "name", clean, "error", "not a file");
+  json_t *o = json_pack("{s:s, s:I}", "name", clean, "size", (json_int_t)st.st_size);
+  if (st.st_size > HASH_MAX) json_object_set_new(o, "error", json_string("too big to hash"));
+  else if (sha256_file(p, sha, NULL)) json_object_set_new(o, "sha256", json_string(sha));
+  else json_object_set_new(o, "error", json_string(strerror(errno)));
+  return o;
+}
+
+// The folder with the system libraries the game sees, or "".
+static void sandbox_libs(const char *app0, char *out, size_t n) {
+  char root[200], p[700];
+  out[0] = 0;
+  snprintf(root, sizeof(root), "%.*s", (int)(strlen(app0) - strlen("/app0")), app0);
+  DIR *d = opendir(diag_path(root, p, sizeof(p)));
+  for (struct dirent *e; d && !out[0] && (e = readdir(d));) {
+    char cp[500];
+    struct stat st;
+    if (e->d_name[0] == '.' || !strcmp(e->d_name, "app0")) continue;
+    snprintf(cp, sizeof(cp), "%s/%s/common/lib", root, e->d_name);
+    if (!stat(diag_path(cp, p, sizeof(p)), &st) && S_ISDIR(st.st_mode)) snprintf(out, n, "%s", cp);
+  }
+  if (d) closedir(d);
+}
+
+static const char *lib_sha(json_t *file) { return json_string_value(json_object_get(file, "sha256")) ?: ""; }
+
+// fakelib: the folders there are, with their files. libs: for each library of diag_libs, the copy the game runs with and
+// whose it is: "console", the folder it is from, "other" (neither), or "unknown" (it or the console's couldn't be read).
+static void libs_info(json_t *o, const char *title, const char *app0) {
+  const char *const DIRS[] = {"%s/fakelib2", "%s/fakelib", "/data/homebrew/backports/%s/fakelib2",
+                              "/data/homebrew/backports/%s/fakelib", "/data/shadowmount/fakelib"};
+  json_t *dirs = json_array(), *libs = json_array();
+  char cp[500], p[700];
+  for (size_t i = 0; i < sizeof(DIRS) / sizeof(DIRS[0]); i++) {
+    if (i < 2) snprintf(cp, sizeof(cp), DIRS[i], app0);
+    else if (i < 4) snprintf(cp, sizeof(cp), DIRS[i], title);
+    else snprintf(cp, sizeof(cp), "%s", DIRS[i]);
+    DIR *d = opendir(diag_path(cp, p, sizeof(p)));
+    if (!d) continue;
+    json_t *files = json_array();
+    int count = 0;
+    for (struct dirent *e; (e = readdir(d));)
+      if (e->d_name[0] != '.' && count++ < FAKE_FILES) json_array_append_new(files, lib_file(cp, e->d_name));
+    closedir(d);
+    json_array_append_new(dirs, json_pack("{s:s, s:i, s:o}", "path", cp, "count", count, "files", files));
+  }
+  char used[500], names[sizeof(g_libs)];
+  sandbox_libs(app0, used, sizeof(used));
+  json_object_set_new(json_object_get(o, "paths"), "lib", used[0] ? where(used) : json_null());
+  snprintf(names, sizeof(names), "%s", g_libs);
+  for (char *save = NULL, *lib = strtok_r(names, ",", &save); lib; lib = strtok_r(NULL, ",", &save)) {
+    char name[100];
+    snprintf(name, sizeof(name), "%s.sprx", lib);
+    json_t *own = lib_file("/system/common/lib", name);
+    json_t *f = used[0] ? lib_file(used, name) : json_pack("{s:s, s:s}", "name", name, "error", "the game's libraries weren't found");
+    const char *sha = lib_sha(f), *from = sha[0] && !strcmp(sha, lib_sha(own)) ? "console" : NULL;
+    size_t i, k;
+    json_t *dir, *file;
+    json_array_foreach(dirs, i, dir)
+      json_array_foreach(json_object_get(dir, "files"), k, file)
+        if (!from && sha[0] && !strcmp(json_string_value(json_object_get(file, "name")) ?: "", name) && !strcmp(lib_sha(file), sha))
+          from = json_string_value(json_object_get(dir, "path"));
+    if (!from) from = sha[0] && lib_sha(own)[0] ? "other" : "unknown";
+    json_object_set_new(f, "from", json_string(from));
+    json_object_set_new(f, "console", json_string(lib_sha(own)));
+    json_array_append_new(libs, f);
+    json_decref(own);
+  }
+  json_object_set_new(o, "fakelib", dirs);
+  json_object_set_new(o, "libs", libs);
+}
+
+// The same in server.log, for one look: a line per folder, and one for the libraries.
+static void libs_log(json_t *info) {
+  size_t i, k;
+  json_t *dir, *file, *dirs = json_object_get(info, "fakelib"), *libs = json_object_get(info, "libs");
+  char line[900];
+  json_array_foreach(dirs, i, dir) {
+    size_t o = 0;
+    line[0] = 0;
+    json_array_foreach(json_object_get(dir, "files"), k, file)
+      if (o < sizeof(line) - 140) o += (size_t)snprintf(line + o, sizeof(line) - o, "%s%s", o ? ", " : "", json_string_value(json_object_get(file, "name")) ?: "?");
+    LOGI("diag: %s holds %d files: %s", json_string_value(json_object_get(dir, "path")), (int)json_integer_value(json_object_get(dir, "count")), line);
+  }
+  size_t o = 0;
+  line[0] = 0;
+  json_array_foreach(libs, i, file)
+    if (o < sizeof(line) - 300) o += (size_t)snprintf(line + o, sizeof(line) - o, "%s%s %s", o ? ", " : "", json_string_value(json_object_get(file, "name")),
+                                                     json_string_value(json_object_get(file, "from")));
+  if (o) LOGI("diag: whose system libraries the game runs with: %s", line);
+}
+
 static json_t *game_info(const char *title) {
   json_t *o = json_object();
   char from[300] = "", app0[200], cp[300], p[700];
@@ -612,6 +719,7 @@ static json_t *game_info(const char *title) {
   json_object_set_new(o, "kind", json_string(kind));
   // What the game's folder holds at the top, and the eboot it runs.
   DIR *d = opendir(diag_path(app0, p, sizeof(p)));
+  bool there = d != NULL;
   if (d) {
     json_t *names = json_array();
     for (struct dirent *e; (e = readdir(d)) && json_array_size(names) < 48;)
@@ -631,6 +739,7 @@ static json_t *game_info(const char *title) {
   }
   else
     json_object_set_new(o, "eboot", json_pack("{s:s, s:s}", "path", cp, "error", strerror(errno)));
+  if (there) libs_info(o, title, app0);   // after the eboot: a loader has laid its libraries by then
   return o;
 }
 
@@ -768,6 +877,7 @@ static void *info_thread(void *arg) {
        json_string_value(json_object_get(info, "param")) ?: "?", json_string_value(json_object_get(info, "kind")) ?: "?",
        json_string_value(json_object_get(json_object_get(json_object_get(info, "paths"), "app0"), "from")) ?: "?",
        json_string_value(json_object_get(eboot, "sha256")) ?: json_string_value(json_object_get(eboot, "error")) ?: "?");
+  libs_log(info);
   pthread_mutex_lock(&g_dl);
   if (g_game.pid == job->pid) { json_decref(g_game.info); g_game.info = info; info = NULL; }
   pthread_mutex_unlock(&g_dl);

@@ -28,6 +28,10 @@ void diag_keep(const char *prefix);
 // The repo's own lines for a crash record, written after the kernel's.
 void diag_on_crash(void (*fill)(FILE *f));
 
+// The console's libraries the server's patch works with (comma separated, without .sprx): for these, /__status says whether
+// the running game has the console's own copy or one that came with the game.
+void diag_libs(const char *names);
+
 // The patcher's timeline: "waiting", "pid N seen", "patched", each hook's state... Repeats are dropped.
 void diag_phase(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // One build-table or patch site and what was found there (upserted by name). clear starts a new game.

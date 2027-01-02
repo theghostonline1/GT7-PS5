@@ -9,6 +9,8 @@
   - a start the console refuses (reports of 2026-11-22: the installed package couldn't be mounted, and the app said
     nothing): its code, what the app makes of it, which starts are no failure, and what ends it
   - a game in /mnt/sandbox/<title>_001, and a package without a param.json of its own: version, files and eboot are found
+  - a game whose folder brings system libraries along (fakelib; reports of 2026-11-21): the files with their sha256, and for
+    the libraries the patch works with, whose copy the running game has; the same for a game without that folder
 
   python3 -I tests/diag_test.py server/build/gt7-server-host      (the app's part needs node)
 """
@@ -292,6 +294,66 @@ def main(binary):
         check(info['param'] == f'/user/appmeta/{USA}/param.json' and info['contentVersion'] == '01.710.000', 'its version is found')
         if app:
             check('01.710.000' in report()['logs']['game-files.txt'], 'and the report has it')
+
+        print('whose system libraries the game runs with')
+        PSN = ('libSceNpManager', 'libSceNpAuth', 'libSceNpCommon', 'libSceNpWebApi2', 'libSceNetCtl')
+        check(info['fakelib'] == [] and info['paths']['lib'] is None and [l['from'] for l in info['libs']] == ['unknown'] * 5,
+              "no such folder, and the game's libraries aren't found: nothing is claimed")
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        own = {n: os.urandom(3000 + i) for i, n in enumerate(PSN)}
+        laid = f'/mnt/sandbox/{USA}_001/s5dnDlbxFR/common/lib'
+        for n, b in own.items():
+            put(root, f'/system/common/lib/{n}.sprx', b)
+            put(root, f'{laid}/{n}.sprx', b)
+        put(root, f'/mnt/sandbox/{USA}_001/download0/x', b'')
+
+        def libs(pid):
+            game(pid, USA)
+            i = status(lambda s: s['game']['pid'] == pid and s['game'].get('info'), "the game's files are read")['game']['info']
+            return i, {l['name'].removesuffix('.sprx'): l for l in i['libs']}
+
+        info, got = libs(190)
+        check(info['fakelib'] == [] and info['paths']['lib']['path'] == laid, 'a game without fakelib: no files, and its libraries are found')
+        check(list(got) == list(PSN) and all(l['from'] == 'console' and l['sha256'] == l['console'] == sha(own[n]) and l['size'] == len(own[n]) for n, l in got.items()),
+              "all five are the console's own")
+        fake, late = {n: os.urandom(900 + len(n)) for n in ('libSceNpManager', 'libSceNpWebApi2', 'libSceAgc')}, os.urandom(700)
+        fake['libSceNpAuth'] = own['libSceNpAuth']                          # the folder has the same file as the console
+        backport = f'/data/homebrew/backports/{USA}/fakelib'
+        for n, b in fake.items():
+            put(root, f'{right}/fakelib/{n}.sprx', b)
+        put(root, backport + '/libSceNpCommon.sprx', late)
+        with open(f'{root}{backport}/big.sprx', 'wb') as f:
+            f.truncate(64 * 1024 * 1024 + 1)
+        put(root, f'{laid}/libSceNpManager.sprx', fake['libSceNpManager'])   # laid over the console's
+        put(root, f'{laid}/libSceNpCommon.sprx', late)                       # from the folder next to the game
+        put(root, f'{laid}/libSceNetCtl.sprx', b'from somewhere else')       # libSceNpWebApi2 is in the folder and not laid
+        info, got = libs(191)
+        dirs = {d['path']: {f['name']: f for f in d['files']} for d in info['fakelib']}
+        check(list(dirs) == [right + '/fakelib', backport] and [d['count'] for d in info['fakelib']] == [4, 2], 'a game with fakelib, and a folder next to the game')
+        check(dirs[right + '/fakelib'] == {f'{n}.sprx': {'name': f'{n}.sprx', 'size': len(b), 'sha256': sha(b)} for n, b in fake.items()},
+              'each file with its size and sha256')
+        check(dirs[backport]['big.sprx'] == {'name': 'big.sprx', 'size': 64 * 1024 * 1024 + 1, 'error': 'too big to hash'}, 'a very big one is only named')
+        check({n: l['from'] for n, l in got.items()} == {'libSceNpManager': right + '/fakelib', 'libSceNpAuth': 'console', 'libSceNpCommon': backport,
+                                                         'libSceNpWebApi2': 'console', 'libSceNetCtl': 'other'},
+              'whose each one is: what the game really has counts, not what is in the folder')
+        check(got['libSceNpManager']['sha256'] == sha(fake['libSceNpManager']) and got['libSceNpManager']['console'] == sha(own['libSceNpManager']), 'with both sha256')
+        said = [f'diag: {right}/fakelib holds 4 files: ', f'diag: {backport} holds 2 files: ',
+                f'diag: whose system libraries the game runs with: libSceNpManager.sprx {right}/fakelib, libSceNpAuth.sprx console, ']
+        check(all(t in (data / 'server.log').read_text() for t in said), 'server.log says it too')
+        if app:
+            rep = report()['logs']
+            sent = json.loads(rep['status.json'])['game']['info']
+            check(sent['fakelib'] == info['fakelib'] and sent['libs'] == info['libs'] and all(t in rep['server.log'] for t in said), 'and the report has all of it')
+        for n in range(70):
+            put(root, f'{right}/fakelib/lib{n}.sprx', b'x')
+        os.unlink(f'{root}/system/common/lib/libSceNetCtl.sprx')
+        os.unlink(f'{root}{laid}/libSceNpAuth.sprx')
+        info, got = libs(192)
+        check(info['fakelib'][0]['count'] == 74 and len(info['fakelib'][0]['files']) == 64, 'a folder with very many files: 64 of them, and how many there are')
+        check(got['libSceNetCtl']['from'] == 'unknown' and got['libSceNetCtl']['console'] == '', "the console's own can't be read: nothing is claimed")
+        check(got['libSceNpAuth']['from'] == 'unknown' and got['libSceNpAuth']['error'] == 'No such file or directory', "a library the game's folder lacks says so")
+        shutil.rmtree(f'{root}/system')
+        shutil.rmtree(f'{root}/data')
 
         print('the console refuses to start the game')
         srv.stop()

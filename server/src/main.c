@@ -82,6 +82,7 @@ int main(int argc, char **argv) {
   diag_on_status(app_status_fill);
   diag_on_crash(app_crash_fill);
   diag_keep("/save/");
+  diag_libs("libSceNpManager,libSceNpAuth,libSceNpCommon,libSceNpWebApi2,libSceNetCtl");
   if (cfg_rc) {
     LOGE("invalid configuration in %s", config_path);
     notify("GT7 local server: bad config.ini, see server.log");
