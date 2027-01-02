@@ -24,6 +24,9 @@ void patcher_start(void) {
 void patcher_status(char *out, size_t n) {
   snprintf(out, n, "not available in host builds");
 }
+void patcher_own(char *out, size_t n) {
+  snprintf(out, n, "not available in host builds");
+}
 void psn_identity(char online_id[17], uint64_t *account_id, char country[4]) {
   snprintf(online_id, 17, "%s", g_cfg.psn_online_id[0] ? g_cfg.psn_online_id : "GT7Driver");
   *account_id = strtoull(g_cfg.psn_account_id, NULL, 10);
@@ -115,7 +118,7 @@ typedef struct {
   intptr_t      plt[NHOOKS];  // each import's PLT entry ("jmp [rip+got]")
   const trace_t *trace;
   int            ntrace;
-  intptr_t       ring;       // spare bytes at the end of the last writable page (the trace ring)
+  intptr_t       ring;       // spare bytes at the end of the last writable page (the trace ring); 0 = no room for one
   intptr_t       issuer_var; // NP issuer id global (int); 0 = "unknown" makes portal return CE-210716
   intptr_t       cache_jae;  // b102c0 TTL branch (jae): forced to jmp so the auth-token cache always refetches
   intptr_t       idtok_read; // sign_in "mov rbx,[rsp+0x268]; test; je" after the id-token cache read (unused)
@@ -131,7 +134,10 @@ typedef struct {
   intptr_t       chan_mac;    // channel FilterType1 MAC key, same layout
   size_t         stub_len;    // bytes of padding at stub_area up to the next page; 0 = STUB_AREA_LEN
   bool           ring_pad;    // the ring's page is padding in the read-only data: make it writable first
+  intptr_t       slots;       // the NP callback slots, when they aren't in the ring's page; 0 = ring + CB_SLOTS
 } build_t;
+// ring, slots and strdata have to be padding: behind the end of a segment's memory, in its last page. An address inside a
+// segment is the game's, also when nothing seems to use it (tests/build_table_test.py checks this in a build's eboot).
 #define STUB_LEN(b) ((b)->stub_len ? (b)->stub_len : (size_t)STUB_AREA_LEN)
 
 // 01.710.000 (EU PPSA01316), decrypted eboot sha1 e2d62112...4ff6be0f07 (tools/selfdump).
@@ -373,13 +379,13 @@ static const code_patch_t CODE_1700[] = {
 #endif
 
 static const build_t g_builds[] = {
-    // Text ends at 0x43aa18c: 7792 bytes of padding for the stubs. The ring, slots and strdata go high in the big
-    // writable BSS segment (0x5b48000-0x758ff20), well above its file data (ends 0x6c743a8) and below its mem end.
-    // NOT in the small RW segment's tail (0x55dc000-0x5b48000): that whole segment is GNU_RELRO, so after relocation
-    // the loader re-protects it read-only. The first port put the ring/strdata/slots there with ring_pad; forcing the
-    // page writable and writing the callback slots + JWT clobbered relocated pointers and crashed the game (CE-108255-1)
-    // about 15 s after a clean patch, with no request reaching the server (a 1.690 report, 2026-12-17). ring_pad is off:
-    // the BSS segment is already writable, so there is no read-only page to override.
+    // Text ends at 0x43aa18c: 7792 bytes of padding for the stubs. The writable memory ends at 0x758ff20, 224 bytes before
+    // its page does: room for the callback slots, not for a trace ring. The sign-in text is only read, so it goes behind the
+    // read-only data (ends 0x55d9f78), written like the URL templates in it. Two places that were wrong before:
+    //  - the small writable segment's tail (0x55dc000-0x5b48000) is GNU_RELRO: the loader makes it read-only again after
+    //    relocation, and writing there crashed the game 15 s after a clean patch (CE-108255-1, a 1.690 report, 2026-12-17).
+    //  - 0x7580000 and 0x7584000 are in the last 60 KB of a 5 MiB memory pool of the game's (0x708f1a0-0x758f1a0, set up
+    //    at 0x9c9be2), so they were the game's as soon as the pool got that full.
     {"01.690.000", SITES_1690, sizeof(SITES_1690) / sizeof(SITES_1690[0]), 0x43aa190,
      {0x5b41b80, 0x5b41b78, 0x5b41b88, 0x5b41b40, 0x5b41b58, 0x5b41b48, 0x5b41ad8, 0x5b41b00, 0x5b41af8, 0x5b41ae0,
       0x5b41bd0, 0x5b41b60, 0x5b41ba0, 0x5b41b98, 0x5b41bb8, 0x5b41bb0, 0x5b41b90, 0x5b41af0, 0x5b41ba8, 0x5b41bc8,
@@ -387,8 +393,8 @@ static const build_t g_builds[] = {
      {0x43a7880, 0x43a7870, 0x43a7890, 0x43a7800, 0x43a7830, 0x43a7810, 0x43a7730, 0x43a7780, 0x43a7770, 0x43a7740,
       0x43a7920, 0x43a7840, 0x43a78c0, 0x43a78b0, 0x43a78f0, 0x43a78e0, 0x43a78a0, 0x43a7760, 0x43a78d0, 0x43a7910,
       0x43a7850, 0x43a7900, 0x43a77f0, 0x43a8720, 0x43a8730, 0x43a7790, 0x43a7720},
-     TRACE_1690, NTRACE_1690, 0x7584000, 0x70458f0, 0xd9ef25, 0, 0, 0, 0xb85020, 0xb857e0, 0x1c0bc0, 0x7580000,
-     CODE_1690, sizeof(CODE_1690) / sizeof(CODE_1690[0]), 0x703f798, 0x703f7d8, 0, false},
+     TRACE_1690, NTRACE_1690, 0, 0x70458f0, 0xd9ef25, 0, 0, 0, 0xb85020, 0xb857e0, 0x1c0bc0, 0x55da000,
+     CODE_1690, sizeof(CODE_1690) / sizeof(CODE_1690[0]), 0x703f798, 0x703f7d8, 0, false, 0x758ff40},
 #ifdef GT7_WIP_1700
     // 01.700.000 (US PPSA01317): ported from the eboot by tools/port_build.py. The refinement
     // fields are 0 (not found by automatic matching; safe, each is guarded) - online via the import hooks,
@@ -397,10 +403,13 @@ static const build_t g_builds[] = {
      {0x5979408, 0x5979400, 0x5979410, 0x59793c8, 0x59793e0, 0x59793d0, 0x5979360, 0x5979388, 0x5979380, 0x5979368, 0x5979458, 0x59793e8, 0x5979428, 0x5979420, 0x5979440, 0x5979438, 0x5979418, 0x5979378, 0x5979430, 0x5979450, 0x59793f0, 0x5979448, 0x59793c0, 0x5979b58, 0x5979b60, 0x5979390, 0x5979358},
      {0x41e88b0, 0x41e88a0, 0x41e88c0, 0x41e8830, 0x41e8860, 0x41e8840, 0x41e8760, 0x41e87b0, 0x41e87a0, 0x41e8770, 0x41e8950, 0x41e8870, 0x41e88f0, 0x41e88e0, 0x41e8920, 0x41e8910, 0x41e88d0, 0x41e8790, 0x41e8900, 0x41e8940, 0x41e8880, 0x41e8930, 0x41e8820, 0x41e9750, 0x41e9760, 0x41e87c0, 0x41e8750},
      TRACE_1700, NTRACE_1700, 0x73c7000, 0x6e7c730, 0x0, 0, 0, 0, 0x0, 0x0, 0x0, 0x73c6d40,
-     CODE_1700, sizeof(CODE_1700) / sizeof(CODE_1700[0]), 0x0, 0x0, 3664, false},
-    // Text ends at 0x3f0e72c: 6356 bytes of padding (the offline patch uses them for its own code).
-    // GOT slots from ps5_dynlib.py.
+     CODE_1700, sizeof(CODE_1700) / sizeof(CODE_1700[0]), 0x0, 0x0, 3664, false, 0},
 #endif
+    // Text ends at 0x3f0e72c: 6356 bytes of padding (the offline patch uses them for its own code).
+    // GOT slots from ps5_dynlib.py. The writable memory ends at 0x7156ec8; the rest of its page has the ring (to +0x810),
+    // the sign-in text (+0x880) and the callback slots (+0xC00). The text was at 0x6c0d380 up to 0.2.3, in a table of 64
+    // entries the game has at 0x6c0d140 and clears when it first uses it (0x3e70fe0): the text was gone from then on
+    // (found by akoi89).
     {"01.710.000", SITES_1710, sizeof(SITES_1710) / sizeof(SITES_1710[0]), 0x3f0e730,
      {0x55dfc70, 0x55dfc68, 0x55dfc78, 0x55dfc30, 0x55dfc48, 0x55dfc38, 0x55dfbc8, 0x55dfbf0, 0x55dfbe8, 0x55dfbd0,
       0x55dfcc0, 0x55dfc50, 0x55dfc90, 0x55dfc88, 0x55dfca8, 0x55dfca0, 0x55dfc80, 0x55dfbe0,
@@ -408,8 +417,8 @@ static const build_t g_builds[] = {
      {0x3f0bc00, 0x3f0bbf0, 0x3f0bc10, 0x3f0bb80, 0x3f0bbb0, 0x3f0bb90, 0x3f0bab0, 0x3f0bb00, 0x3f0baf0, 0x3f0bac0,
       0x3f0bca0, 0x3f0bbc0, 0x3f0bc40, 0x3f0bc30, 0x3f0bc70, 0x3f0bc60, 0x3f0bc20, 0x3f0bae0,
       0x3f0bc50, 0x3f0bc90, 0x3f0bbd0, 0x3f0bc80, 0x3f0bb70, 0x3f0cac0, 0x3f0cad0, 0x3f0bb10, 0x3f0baa0},
-     TRACE_1710, NTRACE_1710, 0x7157000, 0x6c0d0e0, 0xb10356, 0, 0, 0, 0xb50570, 0xb4fb10, 0x9a71e0, 0x6c0d380,
-     CODE_1710, sizeof(CODE_1710) / sizeof(CODE_1710[0]), 0x6bfc290, 0x6bfc2c8, 0, false},
+     TRACE_1710, NTRACE_1710, 0x7157000, 0x6c0d0e0, 0xb10356, 0, 0, 0, 0xb50570, 0xb4fb10, 0x9a71e0, 0x7157880,
+     CODE_1710, sizeof(CODE_1710) / sizeof(CODE_1710[0]), 0x6bfc290, 0x6bfc2c8, 0, false, 0},
     // Text ends at 0x3f45c9c: 9056 bytes of padding. Bss ends at 0x7118850, so the ring is in the spare tail of
     // its 16 KiB page, and so is strdata. Fetchers: IdTokenCache/AuthCodeCache fetch -> 0xda94e0/0xe7fd70, which
     // build the string with str_ctor = std::string(const char*) at 0x1a2e00 (the text is NUL-terminated).
@@ -423,7 +432,7 @@ static const build_t g_builds[] = {
       0x3f43480, 0x3f43460, 0x3f434f0, 0x3f433c0, 0x3f43490, 0x3f43420, 0x3f434d0, 0x3f43320,
       0x3f434a0, 0x3f433d0, 0x3f43450, 0x3f43440, 0x3f434b0, 0x3f442f0, 0x3f441f0, 0x3f43350},
      TRACE_1670, NTRACE_1670, 0x711b000, 0x6bce270, 0x5d8fe5, 0, 0, 0, 0xda94e0, 0xe7fd70, 0x1a2e00, 0x711a000,
-     CODE_1670, sizeof(CODE_1670) / sizeof(CODE_1670[0]), 0x6bc80f0, 0x6bc8130, 0, false},
+     CODE_1670, sizeof(CODE_1670) / sizeof(CODE_1670[0]), 0x6bc80f0, 0x6bc8130, 0, false, 0},
 };
 #define NBUILDS (sizeof(g_builds) / sizeof(g_builds[0]))
 
@@ -713,6 +722,8 @@ static size_t stub_trace(code_t *c, intptr_t got, intptr_t ring, uint32_t id, in
 // writable page that also holds the trace ring); the game's next sceNpCheckCallback delivers the good
 // state once and then runs the real sceNpCheckCallback.
 #define CB_SLOTS 0xC00  // offset in the ring page: {fn, userdata} x2, then u32 pending bits
+#define CB_LEN   0x24
+static intptr_t slots_va(const build_t *b) { return b->slots ? b->slots : b->ring + CB_SLOTS; }
 
 // mov rax, slots; mov [rax+off], rdi; mov [rax+off+8], rsi; or dword [rax+0x20], bit; mov eax, ret; ret
 static size_t stub_register_cb(code_t *c, intptr_t slots, uint8_t off, uint8_t bit, uint32_t ret) {
@@ -911,6 +922,113 @@ static bool     g_psn_refused;  // stub area taken (offline patch loaded): no PS
 static bool     g_planted;      // the sign_in id-token/auth-code strings have been planted + patched
 static intptr_t g_plant_addr;   // code-cave address (after the stubs) where the planted strings live
 
+// ---------------------------------------------------------------- is what we keep in the game's memory still ours?
+// Looked at once a second and named in /__status and in a crash record (diag.c). When the game crashes on damaged memory
+// this says whether our own text and callback slots were hit too, and since when. Only these few bytes are read.
+#define OWN_US (1000 * 1000)
+typedef struct {
+  const char *name;
+  intptr_t    va;
+  uint8_t     want[320];
+  size_t      n;
+  int         wrong;      // looks in a row that found something else
+  char        since[32];  // when the first of them was; "" = never
+} own_t;
+static pthread_mutex_t g_own_lock = PTHREAD_MUTEX_INITIALIZER;
+static own_t           g_own[3];
+static int             g_nown;
+static bool            g_own_slots;
+static pid_t           g_own_pid = -1;
+static int64_t         g_own_at;
+static char            g_own_seen[32];
+
+static void own_start(pid_t pid, bool slots) {
+  pthread_mutex_lock(&g_own_lock);
+  memset(g_own, 0, sizeof(g_own));
+  g_nown = 0;
+  g_own_slots = slots;
+  g_own_pid = pid;
+  g_own_at = now_micros();
+  g_own_seen[0] = 0;
+  pthread_mutex_unlock(&g_own_lock);
+}
+
+static void own_text(const char *name, intptr_t va, const void *want, size_t n) {
+  pthread_mutex_lock(&g_own_lock);
+  own_t *o = &g_own[g_nown++];
+  o->name = name;
+  o->va = va;
+  o->n = n < sizeof(o->want) ? n : sizeof(o->want);
+  memcpy(o->want, want, o->n);
+  pthread_mutex_unlock(&g_own_lock);
+}
+
+// The game's own registration fills a slot with a function of the game and its argument.
+static bool slots_ok(const uint8_t *got, intptr_t base, const build_t *b) {
+  uint64_t fn[2];
+  uint32_t pending;
+  memcpy(&fn[0], got, 8);
+  memcpy(&fn[1], got + 0x10, 8);
+  memcpy(&pending, got + 0x20, 4);
+  for (int i = 0; i < 2; i++)
+    if (fn[i] && (fn[i] < (uint64_t)base || fn[i] >= (uint64_t)(base + b->stub_area))) return false;
+  return !(pending & ~3u);
+}
+
+static void own_watch(pid_t pid, intptr_t base, const build_t *b) {
+  if (g_own_pid != pid || now_micros() - g_own_at < OWN_US) return;
+  g_own_at = now_micros();
+  pthread_mutex_lock(&g_own_lock);
+  if (g_own_slots) {
+    own_t *o = &g_own[g_nown++];
+    o->name = "callback slots";
+    o->va = slots_va(b);
+    o->n = CB_LEN;
+    g_own_slots = false;
+  }
+  int n = g_nown;
+  pthread_mutex_unlock(&g_own_lock);
+  for (int i = 0; i < n; i++) {
+    own_t  *o = &g_own[i];
+    uint8_t got[sizeof(o->want)];
+    if (mem_read(pid, base + o->va, got, o->n)) return;  // the game is going away
+    size_t differ = 0;
+    if (o->want[0]) {
+      for (size_t k = 0; k < o->n; k++) differ += got[k] != o->want[k];
+    } else if (!slots_ok(got, base, b)) {
+      differ = o->n;
+    }
+    bool was = o->wrong > 1;
+    pthread_mutex_lock(&g_own_lock);
+    o->wrong = differ ? o->wrong + 1 : 0;
+    if (o->wrong == 1) iso8601_now(o->since, sizeof(o->since));
+    iso8601_now(g_own_seen, sizeof(g_own_seen));
+    pthread_mutex_unlock(&g_own_lock);
+    // Twice in a row: a game that was just put behind an app reads back as zeros once.
+    if (o->wrong == 2) {
+      char hex[3 * 16 + 1] = "";
+      for (size_t k = 0; k < 16; k++) snprintf(hex + 3 * k, 4, "%02x ", got[k]);
+      LOGW("patcher: the %s at 0x%lx isn't ours any more since %s (%zu of %zu bytes), it starts with %s", o->name,
+           (long)(base + o->va), o->since, differ, o->n, hex);
+    } else if (was && !differ) {
+      LOGI("patcher: the %s at 0x%lx is ours again", o->name, (long)(base + o->va));
+    }
+  }
+}
+
+void patcher_own(char *out, size_t n) {
+  size_t at = 0;
+  out[0] = 0;
+  pthread_mutex_lock(&g_own_lock);
+  for (int i = 0; i < g_nown && at < n; i++) {
+    const own_t *o = &g_own[i];
+    at += (size_t)snprintf(out + at, n - at, "%s%s %s%s%s", i ? ", " : "", o->name, o->wrong ? "NOT OURS since " : "ours",
+                           o->wrong ? o->since : "", !o->wrong && o->since[0] ? " again" : "");
+  }
+  if (at < n) snprintf(out + at, n - at, "%s%s", g_nown ? "; last looked at " : "nothing of ours in a game yet", g_nown ? (g_own_seen[0] ? g_own_seen : "never") : "");
+  pthread_mutex_unlock(&g_own_lock);
+}
+
 // Code writes go through the debugger path, which keeps the page executable.
 static int code_write(pid_t pid, intptr_t addr, const void *buf, size_t n) {
   if (mdbg_copyin(pid, buf, addr, n) != 0) {
@@ -1060,10 +1178,10 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
     stub[H_COUNTRY] = stub_with_fallback(c, real_country, FILL_COUNTRY, country);
     stub[H_STATE] = stub_out32(c, 2);           // SCE_NP_STATE_SIGNED_IN
     stub[H_SIGNED_UP] = stub_out8(c, 1);        // has signed up
-    intptr_t slots = base + b->ring + CB_SLOTS;
+    intptr_t slots = base + slots_va(b);
     if (b->ring_pad) ring_writable(pid, base, b);
-    int      ring_prot = kernel_get_vmem_protection(pid, base + b->ring, 0x1000);
-    bool     have_slots = ring_prot > 0 && (ring_prot & PROT_WRITE);
+    int      slots_prot = kernel_get_vmem_protection(pid, slots, CB_LEN);
+    bool     have_slots = slots_prot > 0 && (slots_prot & PROT_WRITE);
     // Without the writable slots: a callback id and no events (the game then has to poll).
     stub[H_STATE_CB] = have_slots ? stub_register_cb(c, slots, 0x00, 1, 1) : stub_return(c, 0);
     stub[H_AUTH_CREATE] = stub_return(c, 0x1);  // auth request id
@@ -1100,14 +1218,16 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
     static const char g_code[] = "gt7localauthcode0001";
     if (b->fetch_idtok && b->str_ctor && b->strdata) {
       g_jn = local_jwt(g_jwt, sizeof g_jwt, online_id);
-      // stub text lives in a readable data page (code pages are execute-only): JWT at strdata, code at +0x180.
+      // stub text lives in a readable data page (code pages are execute-only): JWT at strdata, code at +0x100.
       fetch_id_stub = stub_fetch(c, base + b->str_ctor, base + b->strdata, (size_t)g_jn);
       fetch_code_stub = stub_fetch(c, base + b->str_ctor, base + b->strdata + 0x100, strlen(g_code));
     }
     // Trace stubs need a writable ring: the spare tail of the last writable page, when it is one.
     size_t tstub[64];
     int    ntrace = 0;
-    if (g_cfg.trace && b->ntrace) {
+    if (g_cfg.trace && b->ntrace && !b->ring) {
+      LOGW("patcher: no room for the trace ring in game version %s, not tracing", b->version);
+    } else if (g_cfg.trace && b->ntrace) {
       int prot = kernel_get_vmem_protection(pid, base + b->ring, 0x1000);
       if (prot > 0 && (prot & PROT_WRITE)) {
         for (int i = 0; i < b->ntrace && i < 64; i++) tstub[i] = stub_trace(c, base + b->trace[i].got, base + b->ring, (uint32_t)i, b->trace[i].deref);
@@ -1136,12 +1256,15 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
     // (code_write reaches it; the game only reads the bytes). 16-byte aligned.
     g_plant_addr = base + b->stub_area + (intptr_t)((code.n + 15) & ~(size_t)15);
     g_hooked_pid = pid;
+    own_start(pid, have_slots);
     LOGI("patcher: %zu bytes of PSN stubs at 0x%lx", code.n, (long)(base + b->stub_area));
     // Write the token/code text into the readable data page the stubs reference.
     if (b->strdata && fetch_id_stub) {
       int tw1 = mem_write(pid, base + b->strdata, g_jwt, (size_t)g_jn + 1);
       int tw2 = mem_write(pid, base + b->strdata + 0x100, g_code, strlen(g_code) + 1);
       if (tw1 || tw2) LOGW("patcher: writing stub text failed (%d %d)", tw1, tw2);
+      own_text("sign-in token", b->strdata, g_jwt, (size_t)g_jn + 1);
+      own_text("sign-in code", b->strdata + 0x100, g_code, strlen(g_code) + 1);
     }
     // Redirect the two fetcher entries to our stubs (jmp rel32), so sign_in's cache reads get a real
     // id-token / auth-code string built by the game's allocator.
@@ -1303,7 +1426,7 @@ static void channel_prep(pid_t pid, intptr_t base, const build_t *b) {
 // Logs the trace entries written since the last call.
 static uint64_t g_idtok_seen;
 static void trace_poll(pid_t pid, intptr_t base, const build_t *b) {
-  if (!g_cfg.trace || !b->ntrace || g_hooked_pid != pid) return;
+  if (!g_cfg.trace || !b->ntrace || !b->ring || g_hooked_pid != pid) return;
   uint64_t idn = 0;
   if (mem_read(pid, base + b->ring + 0x700, &idn, sizeof(idn)) == 0 && idn != g_idtok_seen) {
     g_idtok_seen = idn;
@@ -1478,6 +1601,7 @@ static void *patcher_main(void *arg) {
     if (base && build) {
       psn_hooks(pid, base, build);
       channel_prep(pid, base, build);
+      own_watch(pid, base, build);
       trace_poll(pid, base, build);
       if (!early && ++ticks % 50 == 0) verify_patch(pid, base, build);
     }

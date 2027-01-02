@@ -6,8 +6,8 @@
 <dir> has eboot.bin and dynlib/eboot.json (PS5VR-repo tools/ps5_dynlib.py --out). Checks: every URL site's text, every
 hook's and trace's PLT entry and GOT slot against each other and the import they are for, every code patch's original
 bytes and that its jumps land on an instruction, that no code but the PLT entries uses the hooks' GOT slots, the cache
-branch, the stub padding, where the ring and the stub text go, and runs the game's std::string constructor in Unicorn on
-the token text as the fetcher stub calls it."""
+branch, the stub padding, that what we keep in the game's memory is in padding and not in something of the game's, and
+runs the game's std::string constructor in Unicorn on the token text as the fetcher stub calls it."""
 import base64, hashlib, json, re, struct, sys
 from pathlib import Path
 import capstone
@@ -53,7 +53,7 @@ num = lambda t: [int(x, 0) for x in t.replace('\n', ' ').split(',') if x.strip()
 stub_area, got, plt = int(ent.group(1), 16), num(ent.group(2)), num(ent.group(3))
 ring, issuer, jae, _, _, _, f_id, f_code, ctor, strdata = num(ent.group(4))
 tail = [x.strip() for x in ent.group(5).split(',')]
-enc, mac, stub_len, ring_pad = int(tail[0], 0), int(tail[1], 0), int(tail[2], 0) or 0x1800, tail[3:] == ['true']
+enc, mac, stub_len = int(tail[0], 0), int(tail[1], 0), int(tail[2], 0) or 0x1800
 
 imports = {}
 
@@ -130,36 +130,74 @@ text = loads[0]
 end = text[3] + text[5]
 check('stub area: between the end of text and the next segment',
       end <= stub_area and stub_area + stub_len <= min(s[3] for s in loads if s[3] > text[3]) + 0x10, f'{end:#x}')
-# The ring, the NP-callback slots (ring + 0xC00) and the strdata page must be writable at runtime and must NOT fall in
-# a GNU_RELRO range. A whole RW segment can be covered by GNU_RELRO (GT7 1.690's small data segment is): after the
-# loader applies relocations it re-protects that range read-only, so forcing a page there writable and writing the
-# slots/JWT corrupts live relocated pointers and crashes the game. "Writable" here means the address sits in a RW LOAD
-# segment, or in the trailing no-permission reserved segment the game commits as RW at runtime (1.710 puts its ring
-# there); it must not sit in the text or read-only segment. ring_pad only decides whether the patcher forces the page
-# writable first; it never makes a RELRO placement safe.
-relro = [(x[3], x[3] + x[6]) for x in segs if x[0] == 0x6474e552]
-allloads = [x for x in segs if x[0] == 1]  # every PT_LOAD, including the no-perm reserved tail (flags 0)
-def placeable(a, n):
-    s = next((x for x in allloads if x[3] <= a and a + n <= x[3] + x[6]), None)
-    if not s:
-        return False, 'unmapped'
-    if not (s[1] & 2 or (s[1] & 7) == 0):  # a RW segment, or the reserved tail the game commits RW at runtime
-        return False, 'not in a writable or reserved segment'
-    if any(lo <= a < hi or lo < a + n <= hi for lo, hi in relro):
-        return False, 'inside GNU_RELRO (re-protected read-only at runtime)'
-    return True, ''
-for name, a, n in (('ring', ring, 0x1000), ('callback slots', ring + 0xC00, 0x40), ('strdata', strdata, 0x100 + 32)):
-    ok, why = placeable(a, n)
-    check(f'{name} {a:#x} is writable and outside RELRO', ok, why)
-_ = ring_pad  # (recorded; the real invariant above does not depend on it)
-check('ring and stub text apart', strdata + 0x120 <= ring or ring + 0x1000 <= strdata)
+# What the patcher keeps in the game's memory has to be where the game has nothing of its own: in the padding between the
+# end of a segment's memory and the end of its last 16 KiB page. An address inside a segment is the game's even when no
+# instruction names it: 1.710's text was 0x240 bytes into a table and 1.690's in a 5 MiB memory pool, and code only names
+# the start of either. Besides that
+#  - the callback slots and the trace ring are written by the game's own threads, so their segment has to be writable; the
+#    sign-in text is only read, so the read-only data will do. Code pages can't be read by the game.
+#  - not behind GNU_RELRO: the loader makes those pages read-only again after relocation (that broke 1.690 once).
+#  - no instruction refers to the place: the padding really is unused.
+PG = 0x4000
+up = lambda x: (x + PG - 1) & ~(PG - 1)
+relro = [(x[3], up(x[3] + x[6])) for x in segs if x[0] == 0x6474e552]
+mapped = [x for x in segs if x[0] == 1 and x[1]]
+slots = int(tail[4], 0) if len(tail) > 4 else 0
+own = [('sign-in text', strdata, 0x100 + 21, 4)] if strdata else []
+own += [('callback slots', slots or ring + 0xC00, 0x28, 2)]
+own += [('trace ring', ring, 16 + 64 * 32, 2)] if ring else []
+
+
+def references(windows, step=0x10000):
+    """{address: [instructions]} for every [rip + offset] in the code that lands in one of the (from, to) windows. The upper
+    half of the offset is known for a stretch of code and a window, which leaves few places to disassemble."""
+    found = {}
+    for c in range(0, len(code), step):
+        tops = {(x >> 16) & 0xffff for lo, hi in windows for x in (*range(lo - c - step - 16, hi - c, 0x10000), hi - c)}
+        rx = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(..(?:' +
+                        b'|'.join(re.escape(struct.pack('<H', x)) for x in sorted(tops)) + rb')))', re.S)
+        for m in rx.finditer(code, c, min(c + step + 5, len(code))):
+            q, off = m.start() + 1, int.from_bytes(m.group(1), 'little', signed=True)
+            if q > c + step or not any(lo - 4 <= q + 4 + off < hi for lo, hi in windows):
+                continue
+            f = q & ~15
+            while f > 0 and not (code[f] == 0x55 and code[f - 1] in (0xcc, 0xc3, 0x90, 0x0b)):
+                f -= 16
+            i = next((i for i in md.disasm(code[f:q + 16], f) if i.address + i.size > q), None)
+            r = i and re.search(r'rip ([+-]) (0x[0-9a-f]+|\d+)', i.op_str)
+            if r and i.address < q and int(r[2], 0) * (1 if r[1] == '+' else -1) == off:
+                found.setdefault(i.address + i.size + off, []).append(f'{i.address:#x} {i.mnemonic} {i.op_str}')
+    return found
+
+
+used = references([(a, a + n) for _, a, n, _ in own])
+for name, a, n, need in own:
+    s = next((x for x in mapped if x[3] + x[6] <= a and a + n <= up(x[3] + x[6])), None)
+    inside = next((x for x in mapped if x[3] < a + n and a < x[3] + x[6]), None)
+    hits = [(t, i[0]) for t, i in sorted(used.items()) if a <= t < a + n]
+    why = ''
+    if inside:
+        near = references([(a - 0x3000, a + n)])
+        why = f"the game's own memory ({inside[3]:#x} to {inside[3] + inside[6]:#x})"
+        if near:
+            why += f', after {max(near):#x}, which {near[max(near)][0]} uses'
+    elif not s:
+        why = 'not mapped'
+    elif not s[1] & need:
+        why = 'the game can\'t ' + ('read' if need == 4 else 'write') + ' there'
+    elif any(lo < a + n and a < hi for lo, hi in relro):
+        why = 'read-only again after relocation (GNU_RELRO)'
+    elif hits:
+        why = f'{hits[0][1]} uses {hits[0][0]:#x}'
+    check(f'{name} {a:#x}: padding that is not the game\'s', not why, why)
+check('they don\'t overlap', all(x is y or x[1] + x[2] <= y[1] or y[1] + y[2] <= x[1] for x in own for y in own))
 check('issuer and keys are in writable data', all(seg(a) and seg(a)[1] & 2 for a in (issuer, enc, mac) if a))
 
 # the fetcher stub: r15 = out, rsi = text, rdx = its length, call the constructor
 if ctor:
     u = Uc(UC_ARCH_X86, UC_MODE_64)
     for s in loads:
-        lo, hi = s[3] & ~0xfff, (s[3] + s[6] + 0xfff) & ~0xfff
+        lo, hi = s[3] & ~(PG - 1), up(s[3] + s[6])
         u.mem_map(lo, hi - lo)
         u.mem_write(s[3], elf[s[2]:s[2] + s[5]])
     STACK, HEAP, OUT, STOP = 0x7f0000000000, 0x600000000, 0x700000000, 0x500000000

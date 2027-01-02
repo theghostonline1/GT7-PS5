@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <sys/types.h>
 
 #include <jansson.h>
@@ -18,9 +19,14 @@ void diag_init(const char *name, const char *version, const char *data_dir, cons
 // log.c: every line that reaches server.log, under log.c's lock (diag never logs while it holds its own).
 void diag_log_line(const char *stamp, const char *level, const char *msg);
 
-// http.c: one finished request. body is the response body (may be NULL), kept for non-2xx/3xx answers.
-void diag_request(const char *peer, const char *method, const char *path, const char *query, int status,
+// http.c: one finished request. in is the size of what it sent; body is the response body (may be NULL), kept for
+// non-2xx/3xx answers. status 0: it was not read to the end, and in is how much of its body came.
+void diag_request(const char *peer, const char *method, const char *path, const char *query, size_t in, int status,
                   long ms, size_t bytes, const char *body, size_t body_len);
+// Requests under this path are also kept apart: a crash record has the last of them, however many others came after.
+void diag_keep(const char *prefix);
+// The repo's own lines for a crash record, written after the kernel's.
+void diag_on_crash(void (*fill)(FILE *f));
 
 // The patcher's timeline: "waiting", "pid N seen", "patched", each hook's state... Repeats are dropped.
 void diag_phase(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

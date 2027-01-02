@@ -53,6 +53,9 @@ typedef struct {
   int64_t        urls_at;   // every URL template is ours
   int            early;     // writes and protection changes in the import segment before the linker was done
   int            touched;   // the same, ever
+  int64_t        hit_at, heal_at;  // something else is written over hit_va then, and taken back
+  intptr_t       hit_va;
+  uint8_t        hit[16], healed[16];
 } proc_t;
 
 static int64_t g_now;
@@ -70,6 +73,7 @@ hs_config_t    g_cfg;
 
 // ---------------------------------------------------------------- what patcher.c needs from the server
 int64_t now_micros(void) { return g_now; }
+void iso8601_now(char *out, size_t n) { snprintf(out, n, "T%.3f", (double)g_now / 1e6); }
 void log_msg(int level, const char *fmt, ...) {
   if (level < LOG_INFO) return;
   char line[600];
@@ -185,6 +189,15 @@ static void run(proc_t *p) {
   if (p->dies_at && g_now >= p->dies_at) {
     die(p);
     return;
+  }
+  if (p->hit_at && g_now >= p->hit_at) {
+    memcpy(p->healed, img(p, p->hit_va), sizeof(p->healed));
+    memcpy(img(p, p->hit_va), p->hit, sizeof(p->hit));
+    p->hit_at = 0;
+  }
+  if (p->heal_at && !p->hit_at && g_now >= p->heal_at) {
+    memcpy(img(p, p->hit_va), p->healed, sizeof(p->healed));
+    p->heal_at = 0;
   }
   if (p->keys_at && g_now >= p->keys_at) {  // both vectors get their end
     put64(p, p->b->chan_enc + 8, get64(p, p->b->chan_enc) + 32);
@@ -447,7 +460,7 @@ int main(int argc, char **argv) {
     if (b->chan_enc) {
       reset("%s, channel keys", b->version);
       p = spawn(b, 10 * MS, 560 * MS);
-      intptr_t at = b->ring + 0x800;  // any writable place
+      intptr_t at = b->chan_mac + 0x400;  // any writable place
       p->keys_at = 5000 * MS;
       for (int k = 0; k < 2; k++) {
         intptr_t v = k ? b->chan_mac : b->chan_enc;
@@ -457,6 +470,59 @@ int main(int argc, char **argv) {
       play(5200 * MS);
       check("keys read once, within 0.2 s", g_keys_read == 1);
     }
+
+    // 6. What we keep in the game's memory is looked at once a second. The text that lands there is from a crash report:
+    // pieces of a save upload in the registers.
+    static const char JSON_BIT[17] = "=\",\"magic\":\"Sav";
+    struct { const char *name; intptr_t va; } own[] = {{"sign-in token", b->strdata}, {"sign-in code", b->strdata + 0x100}, {"callback slots", slots_va(b)}};
+    char line[256];
+    reset("%s, what is ours stays ours", b->version);
+    p = spawn(b, 10 * MS, 560 * MS);
+    play(3000 * MS);
+    put64(p, slots_va(b), BASE + 0x1000);  // the game registers its callbacks
+    put64(p, slots_va(b) + 8, 0xe400001000);
+    put64(p, slots_va(b) + 0x10, BASE + 0x2000);
+    *img(p, slots_va(b) + 0x20) = 3;
+    play(20000 * MS);
+    patcher_own(line, sizeof(line));
+    check("all three are ours, and it says when it looked", !strncmp(line, "sign-in token ours, sign-in code ours, callback slots ours; last looked at T19.", 79) ||
+                                                                 !strncmp(line, "sign-in token ours, sign-in code ours, callback slots ours; last looked at T18.", 79));
+    check("and the log says nothing", !logged("isn't ours any more"));
+    // Memory of the game's that it clears or hands out while it runs. Ours was in both of them once.
+    static const struct { const char *version, *what; intptr_t va; size_t n; } THEIRS[] = {
+        {"01.710.000", "the table it clears when it first uses it (0x3e70fe0)", 0x6c0d140, 0x2e00},
+        {"01.690.000", "its 5 MiB memory pool, full", 0x708f1a0, 0x500000},
+    };
+    for (size_t i = 0; i < sizeof(THEIRS) / sizeof(THEIRS[0]); i++)
+      if (!strcmp(THEIRS[i].version, b->version)) {
+        reset("%s, the game uses %s", b->version, THEIRS[i].what);
+        p = spawn(b, 10 * MS, 560 * MS);
+        play(3000 * MS);
+        memset(img(p, THEIRS[i].va), i ? 0x5a : 0, THEIRS[i].n);
+        play(8000 * MS);
+        patcher_own(line, sizeof(line));
+        check("what we keep in its memory is still ours", !strstr(line, "NOT OURS"));
+        check("and the log says nothing about it", !logged("isn't ours any more"));
+      }
+    for (int i = 0; i < 3; i++)
+      for (int heal = 0; heal < 3; heal++) {  // for good, for 4 s, for a moment (a game behind an app reads back as zeros)
+        reset("%s, the %s is written over, variant %d", b->version, own[i].name, heal);
+        p = spawn(b, 10 * MS, 560 * MS);
+        p->hit_va = own[i].va;
+        if (heal < 2 || i == 2) memcpy(p->hit, JSON_BIT, 16);
+        p->hit_at = 5000 * MS;
+        p->heal_at = heal ? (heal == 1 ? 9000 : 5900) * MS : 0;
+        play(12000 * MS);
+        char want[80];
+        patcher_own(line, sizeof(line));
+        snprintf(want, sizeof(want), "%s NOT OURS since T5.", own[i].name);
+        check("the state names it, with the time", (strstr(line, want) != NULL) == (heal == 0) || (heal == 0 && strstr(line, "NOT OURS since T6.0")));
+        check("the log names it once", logged("isn't ours any more") == (heal < 2));
+        if (heal < 2) check("with what is there now", logged("it starts with 3d 22 2c 22 6d 61 67 69 63"));
+        check("and when it is back", logged("is ours again") == (heal == 1));
+        char *first = strstr(g_log, "isn't ours any more");
+        check("not every second", !first || !strstr(first + 1, "isn't ours any more"));
+      }
   }
   printf("%s: %d checks, %d failed\n", g_bad ? "FAIL" : "ok", g_checks, g_bad);
   return g_bad != 0;

@@ -80,6 +80,8 @@ int main(int argc, char **argv) {
   LOGI("%s %s starting, config %s, data %s", HS_NAME, HS_VERSION, config_path, g_cfg.data_dir);
   diag_init(HS_NAME, HS_VERSION, g_cfg.data_dir, g_cfg.log_path, "gt7-server", "PPSA01316,PPSA01317");
   diag_on_status(app_status_fill);
+  diag_on_crash(app_crash_fill);
+  diag_keep("/save/");
   if (cfg_rc) {
     LOGE("invalid configuration in %s", config_path);
     notify("GT7 local server: bad config.ini, see server.log");

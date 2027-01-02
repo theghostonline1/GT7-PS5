@@ -178,9 +178,11 @@ size_t zstd_raw_frame(const void *data, size_t n, uint8_t *out);  // stored-bloc
 // ---------------------------------------------------------------- app.c
 void app_handle(http_req_t *req, http_res_t *res);
 void app_status_fill(json_t *status);  // GT7's fields in /__status
+void app_crash_fill(FILE *f);          // and its lines in a crash record
 
 // ---------------------------------------------------------------- patcher.c
 void patcher_start(void);
 void patcher_status(char *out, size_t n);  // one line for /healthz
+void patcher_own(char *out, size_t n);     // whether our text and callback slots in the game's memory are still ours
 // The PSN identity the game is given (config values, else the PS5 user name; the host build uses config).
 void psn_identity(char online_id[17], uint64_t *account_id, char country[4]);

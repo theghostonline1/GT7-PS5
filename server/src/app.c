@@ -43,14 +43,23 @@ static void h_healthz(http_req_t *req, http_res_t *res) {
 
 // GT7's own lines in /__status: the backend and the patcher.
 void app_status_fill(json_t *o) {
-  char patcher[256], backend[512];
+  char patcher[256], backend[512], own[256];
   patcher_status(patcher, sizeof(patcher));
+  patcher_own(own, sizeof(own));
+  json_object_set_new(o, "inTheGame", json_string(own));
   api_status(backend, sizeof(backend));
   json_object_set_new(o, "mode", json_string("console"));
   json_object_set_new(o, "backend", json_string(backend));
   json_object_set_new(o, "patcher", json_string(g_cfg.patch_enabled ? patcher : "disabled in config.ini"));
   json_object_set_new(o, "lanAccess", json_string(g_cfg.lan_full ? "full" : "health"));
   json_object_set_new(o, "logLevel", json_integer(g_cfg.log_level));
+}
+
+// And in a crash record: whether what we keep in the game's memory was still ours.
+void app_crash_fill(FILE *f) {
+  char own[256];
+  patcher_own(own, sizeof(own));
+  fprintf(f, "what we keep in the game's memory: %s\n", own);
 }
 
 void app_handle(http_req_t *req, http_res_t *res) {

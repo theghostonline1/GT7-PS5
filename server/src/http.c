@@ -66,15 +66,18 @@ static void conn_consume(conn_t *c, size_t n) {
   c->len -= n;
 }
 
-static int conn_read_exact(conn_t *c, char *out, size_t n) {
+// *came counts up by what was read, also when the other side stops before all of it came.
+static int conn_read_exact(conn_t *c, char *out, size_t n, size_t *came) {
   size_t take = c->len < n ? c->len : n;
   memcpy(out, c->buf, take);
   conn_consume(c, take);
+  *came += take;
   while (take < n) {
     ssize_t r = recv(c->fd, out + take, n - take, 0);
     if (r < 0 && errno == EINTR) continue;
     if (r <= 0) return -1;
     take += (size_t)r;
+    *came += (size_t)r;
   }
   return 0;
 }
@@ -482,9 +485,8 @@ static int read_body(conn_t *c, http_req_t *req) {
   if (!chunked) {
     req->body = malloc(declared + 1);
     if (!req->body) return -1;
-    if (declared && conn_read_exact(c, req->body, declared)) return -1;
+    if (declared && conn_read_exact(c, req->body, declared, &req->body_len)) return -1;
     req->body[declared] = '\0';
-    req->body_len = declared;
     return 0;
   }
 
@@ -514,7 +516,7 @@ static int read_body(conn_t *c, http_req_t *req) {
       if (!nb) return -1;
       req->body = nb;
     }
-    if (conn_read_exact(c, req->body + len, (size_t)sz)) return -1;
+    if (conn_read_exact(c, req->body + len, (size_t)sz, &req->body_len)) return -1;
     len += (size_t)sz;
     if (conn_read_line(c, line, sizeof(line)) || line[0]) { send_simple(c, 400, "bad chunk terminator"); return -1; }
   }
@@ -574,7 +576,14 @@ static void *conn_main(void *arg) {
       break;
     }
 
-    if (read_body(c, &req)) { free(req.body); free(head); break; }
+    if (read_body(c, &req)) {
+      // body_len is how much of it came (a game that crashes while it uploads stops here).
+      LOGW("%s %s %s: not read to the end, %zu bytes of its body came", c->peer, req.method, req.path, req.body_len);
+      diag_request(c->peer, req.method, req.path, "", req.body_len, 0, 0, 0, NULL, 0);
+      free(req.body);
+      free(head);
+      break;
+    }
 
     // A client may HEAD a file before GETting it. Route a
     // HEAD as a GET so the handler produces the same headers, then send no body.
@@ -596,7 +605,7 @@ static void *conn_main(void *arg) {
     if (strncmp(req.path, "/__", 3) || res.status >= 400)
       LOGI("%s %s %s%s%s -> %d (%ld ms, %zu bytes)", c->peer, head_only ? "HEAD" : req.method, req.path,
          query[0] ? "?" : "", query, res.status, ms, res.file_path[0] ? (size_t)res.file_size : res.body_len);
-    diag_request(c->peer, head_only ? "HEAD" : req.method, req.path, query, res.status, ms,
+    diag_request(c->peer, head_only ? "HEAD" : req.method, req.path, query, req.body_len, res.status, ms,
                  res.file_path[0] ? (size_t)res.file_size : res.body_len, res.body, res.body_len);
     int w = write_response(c, &res, keep_alive, head_only);
     free(res.body);
