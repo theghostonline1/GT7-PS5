@@ -1,5 +1,5 @@
 // What the console app's own report.js collects from a running server (diag_test.py starts it):
-//   node report_test.mjs <port>   prints {items: {key: label}, logs: {key: text}}
+//   node report_test.mjs <port>   prints {game: {title, version, name}, items: {key: label}, logs: {key: text}}
 // PS5 React and React are stand-ins: files are read under $DIAG_ROOT, and HTTP goes to the server's port.
 import {registerHooks} from 'node:module';
 
@@ -19,10 +19,10 @@ registerHooks({
     : next(url, url.includes('/app/') ? {...context, format: 'module'} : context)),
 });
 
-const {collect, reportItems} = await import('../app/gt7-server/src/data/report.js');
+const {collect, reportGame, reportItems} = await import('../app/gt7-server/src/data/report.js');
 const status = await (await fetch(`http://127.0.0.1:${port}/__status`)).json();
 const wanted = new Set(['status.json', 'server.log', 'crash.txt', 'game-files.txt']);
 const items = reportItems({status});
 const logs = await collect(items.filter(i => wanted.has(i.key)), wanted);
-console.log(JSON.stringify({items: Object.fromEntries(items.map(i => [i.key, i.label])), logs}));
+console.log(JSON.stringify({game: reportGame(status), items: Object.fromEntries(items.map(i => [i.key, i.label])), logs}));
 process.exit(0);

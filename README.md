@@ -111,6 +111,9 @@ that folder (and `ugc/` next to it) before you update.
   it. Status is at [theghostonline.dev/srv](https://theghostonline.dev/srv).
 - The Server tab says Not signed in? Close the game and start it again. If it
   stays like that, send a report. The error code is in it.
+- The Server tab says your PS5 couldn't open the game, or didn't start it? The
+  PS5 gave up before Gran Turismo 7 was running, so the server isn't the cause. Get the
+  game to start from the home screen first.
 - `http://<ps5-ip>:8077/healthz` shows the payload version and whether the
   game is patched.
 - Payload log: `/data/gt7-server/server.log` on the PS5.

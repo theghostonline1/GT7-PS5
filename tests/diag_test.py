@@ -6,6 +6,8 @@
     has the last save requests and answers with their sizes, an upload that broke off, and whether what we keep in the
     game's memory was still ours
   - the start after it works: the report made then still carries the record. The app's own report.js does the collecting.
+  - a start the console refuses (reports of 2026-11-22: the installed package couldn't be mounted, and the app said
+    nothing): its code, what the app makes of it, which starts are no failure, and what ends it
   - a game in /mnt/sandbox/<title>_001, and a package without a param.json of its own: version, files and eboot are found
 
   python3 -I tests/diag_test.py server/build/gt7-server-host      (the app's part needs node)
@@ -41,6 +43,49 @@ def kernel_block(pid):
     return (f'# A user thread receives a fatal signal\n# signal: 11 (SIGSEGV)\n# thread name: Job#1\n# proc ID: {pid}\n'
             f'# proc name: eboot.bin\n# registers:\n# rcx: 0000000006603070  rdx: 000000ec06603020\n# rip: 0000000000ce1bc3\n'
             f'[Syscore App] App Crash : PID=0x{pid:x}, reason=0xb\n')
+
+
+LNC = '[SceLncService] W:\\Build\\J03950016\\vsh\\shell\\shell_core\\lnc_service\\'
+UTIL = '[SceLncUtil] W:\\Build\\J03950016\\vsh\\common_lib\\lnc_util\\src\\lnc_util_ipc_client.cpp(211) '
+
+
+def asked(title, version='01.710.000'):
+    """The console's launcher takes a start, as firmware 13.60 prints it (13.20 and 14.23 too)."""
+    return (f'[SceLncService] launchApp({title})\n[SceLncService] category={{gd}} appCategoryType={{0x00000000}} isVRMode={{0}}\n'
+            f'[SceLncService] appType={{SCE_LNC_APP_TYPE_BIG_APP}} [] appVer={{}} contentVersion={{{version}}} appCategoryType={{0x00000000}}\n'
+            '[PS]Error: W:\\Build\\J03950016\\vsh\\shell\\shell_core\\process_starter\\process_check.cpp at 1694\n'
+            f'scePatchCacheCheckRelatedContentsCache({title}) return 80182247\n')
+
+
+def answered(code):
+    return f'{LNC}lnc_manager.cpp(536) launchApp: LNC_ISOK::0x{code:08x}\n{UTIL}launchApp: LNC_ISOK::0x{code:08x}\n'
+
+
+def in_front(title, version='01.710.000'):
+    """Another app is in front: the console closes it and starts the game again by itself."""
+    return asked(title, version) + f'{LNC}lnc_manager.cpp(216) checkExistingApp: LNC_ISOK::0x80940011\n' + answered(0x80940011)
+
+
+def error_screen(title):
+    return (f'[SceShellUI] I/PSM.UI : SceneQ : Loaded[0.00msec] : LaunchFlowError.{title} : Scene\n'
+            f'[SceShellUI] I/PSM.UI : OnFocusActiveSceneChanged [SplashScreen.{title} : SplashScreen] -> [Noname : BodyFactoryDialog]\n')
+
+
+def not_mounted(title, version='01.710.000'):
+    """The installed package can't be mounted."""
+    starter = '[PS]Error: W:\\Build\\J03950016\\vsh\\shell\\shell_core\\process_starter\\'
+    return (asked(title, version) + '[SceLncService] PrepareProcessLaunchDir()\n'
+            f'{starter}process_pfs_mount_ppr.cpp at 138\nsceFsMountPprPkg() ret = 80020016\n'
+            f'{starter}process_mount.cpp at 5112\nPfsMountGameData_PPR() ret = 0x80020016\n'
+            f'{starter}process_mount.cpp at 6533\nPrepareProcessLaunchPkg() ret = 80020016\n'
+            f'{LNC}lnc_mount_root.cpp(416) mountApp0Dir: LNC_ISOK::0x80020016\n'
+            f'{LNC}lnc_application.cpp(466) initializeApp0Dir: LNC_ISOK::0x80020016\n'
+            f'{LNC}lnc_manager.cpp(565) launchApp: LNC_ISOK::0x80020016\n'
+            + error_screen(title) + f'{UTIL}launchApp: LNC_ISOK::0x80020016\n')
+
+
+def chatter(n, tag):
+    return ''.join(f'[SceShellCore] FMEM {i:5d}.{tag}/ 754.4   0.0/   0.0 NPXS40082 SceShellCore\n' for i in range(n))
 
 
 class Server:
@@ -125,6 +170,13 @@ def main(binary):
 
     def report():
         r = subprocess.run([NODE, str(HERE / 'report_test.mjs'), str(srv.port)], capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            raise SystemExit(r.stderr[-1500:])
+        return json.loads(r.stdout)
+
+    def screen(s):
+        """What the app's first screen makes of a status."""
+        r = subprocess.run([NODE, str(HERE / 'phase_test.mjs')], input=json.dumps(s), capture_output=True, text=True, timeout=30)
         if r.returncode:
             raise SystemExit(r.stderr[-1500:])
         return json.loads(r.stdout)
@@ -240,6 +292,91 @@ def main(binary):
         check(info['param'] == f'/user/appmeta/{USA}/param.json' and info['contentVersion'] == '01.710.000', 'its version is found')
         if app:
             check('01.710.000' in report()['logs']['game-files.txt'], 'and the report has it')
+
+        print('the console refuses to start the game')
+        srv.stop()
+        os.unlink(f'{root}/sim/game.json')
+        shutil.rmtree(f'{root}/mnt/sandbox')
+        os.unlink(f'{root}/user/appmeta/{USA}/param.json')
+        os.unlink(f'{root}/user/app/{USA}/mount.lnk')
+        put(root, f'/user/app/{USA}/app.pkg', b'a package')
+        refused = lambda s: s['launch'] and s['launch']['failed']
+        now = lambda: srv.request('GET', '/__status')[1]
+        klog = chatter(40, 1) + not_mounted(USA) + chatter(40, 2)   # a start that failed before the server was there
+        put(root, '/msgbuf.txt', klog)
+        srv.start()
+        check(now()['launch'] is None, 'a start that failed before the server started is not shown')
+
+        def kernel(text):
+            nonlocal klog
+            klog += text
+            put(root, '/msgbuf.txt', klog)
+
+        def ask():
+            check(srv.request('POST', f'/__launch?title={USA}&wait=0')[0] == 202, 'the app asks for a start')
+        ask()
+        kernel(in_front(USA))
+        s = status(lambda s: s['launch'] and s['launch']['code'], "the launcher's first answer")
+        check(s['launch']['code'] == '0x80940011' and not s['launch']['failed'], '0x80940011, another app in front, is no failure')
+        kernel(chatter(30, 3) + not_mounted(USA, '01.710.001'))
+        s = status(refused, 'the refused start')
+        l = s['launch']
+        check((l['title'], l['code'], l['opening'], l['version']) == (USA, '0x80020016', True, '01.710.001'), 'the start after it failed: 0x80020016, on opening the game')
+        check('PfsMountGameData_PPR() ret = 0x80020016' in l['lines'] and len(l['lines']) < 24, "with the kernel's lines about it")
+        check(l['info']['kind'] == 'package' and l['info']['paths']['app_pkg']['size'] == 9 and l['info']['paths']['patch_pkg'] is None, 'and what is installed')
+        check(s['game'] is None and not s['warnings'], 'no game ran, and no warning stays behind')
+        for _ in range(5):
+            now()
+        said = f"the console didn't start {USA} (01.710.001): 0x80020016, it couldn't open the installed game; sceFsMountPprPkg() ret = 80020016"
+        check((data / 'server.log').read_text().count(said) == 1, 'the log says it once')
+        check(sum('refused it (0x80020016)' in t['text'] for t in now()['timeline']) == 1, 'the timeline too')
+        if app:
+            check(screen(s) == {'phase': 'waiting', 'works': False, 'refused': {'code': '0x80020016', 'opening': True}}, 'the app shows it')
+            rep = report()
+            check(rep['game']['title'] == USA and rep['game']['version'] == '01.710.001', "the report's key has the version the kernel named")
+            check(said in rep['logs']['server.log'] and 'PfsMountGameData_PPR' in rep['logs']['status.json'], 'and the report says why')
+            old = json.loads(json.dumps(s))
+            old['launch']['seenAt'] = '2026-11-22T22:58:03.827Z'
+            check('refused' not in screen(old), 'one from long ago is not on the first screen any more')
+            del old['launch']
+            check('refused' not in screen(old), 'a server that does not know about starts is fine')
+        ask()
+        time.sleep(1.3)
+        check(not refused(now()), 'asked again: the failure from before is gone, and its lines are not read again')
+        kernel(chatter(5, 4)[:-20])
+        now()
+        kernel('\n[SceLncService] launch')   # read in the middle of a line
+        now()
+        kernel(not_mounted(USA)[len('[SceLncService] launch'):])
+        s = status(refused, 'the next refused start')
+        check(s['launch']['version'] == '01.710.000', 'a line that was only half there is read when it is whole')
+        game(187, USA)
+        s = status(lambda s: s['game'] and s['game']['pid'] == 187 and s['game'].get('info'), 'the game runs')
+        check(not refused(s) and s['launch']['code'] == '' and s['launch']['lines'] == [], 'a game that runs afterwards clears it')
+        check(s['game']['info']['param'] == 'not found' and s['launch']['version'] == '01.710.000', "its param.json isn't found, the kernel's version stays")
+        if app:
+            check(report()['game']['version'] == '01.710.000' and 'refused' not in screen(s), "the running game's report has that version")
+        game(None)
+        s = status(lambda s: not s['game']['running'], 'the game ends')
+        check(not refused(s) and not refused(now()), 'and it stays cleared when the game ends')
+
+        print('starts from the home screen')
+        klog = klog[len(klog) // 2:]   # the kernel's buffer dropped its oldest lines
+        kernel(chatter(3, 5))
+        check(not refused(now()), 'the buffer moved on: the old lines are still old ones')
+        kernel(asked('PPSA99495') + answered(0x80940033) + error_screen('PPSA99495'))
+        check(not refused(now()), "another app's failure is not the game's")
+        kernel(asked(USA) + answered(0x8094000c))
+        s = now()
+        check(s['launch']['code'] == '0x8094000c' and not refused(s), "the launcher's own answer without the error screen is no failure")
+        kernel(asked(USA) + answered(0x80940033) + error_screen(USA))
+        s = now()
+        check(refused(s) and s['launch']['code'] == '0x80940033' and not s['launch']['opening'], 'with the error screen it is one')
+        kernel(chatter(3, 6) + in_front(USA) + asked(USA))
+        check(not refused(now()), 'a start that is under way replaces it')
+        klog = not_mounted(USA) + chatter(2000, 7)   # everything read so far is gone from the buffer
+        kernel('')
+        check(refused(now()), 'a whole new buffer is read from its start')
 
         put(data, f'/crashes/{ODD}-20990101-010203.txt', 'a newer one of another title\n')
         put(data, '/crashes/zzzz.txt', 'not a record')

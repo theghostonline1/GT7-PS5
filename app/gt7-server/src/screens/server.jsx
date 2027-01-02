@@ -9,7 +9,7 @@ import {Icon, Spinner} from '../ui/kit.jsx';
 import {useHalo} from '../ui/stage.jsx';
 import {FocusLight, rise} from '../../ui.jsx';
 import {GAME} from '../../game.js';
-import {ebootCheck, versionCheck} from '../data/server.js';
+import {ebootCheck, startRefused, versionCheck} from '../data/server.js';
 import {ACCENT, ACCENT2, ACCENT_HI, BAD, COLOR, GOOD, ON_ACCENT, TINT, WARN, px, washGradient} from '../theme.js';
 
 const TITLE = {
@@ -21,13 +21,16 @@ const TITLE = {
   offline: 'Not signed in',
   unsupported: 'Version not supported',
   crashed: 'The game crashed',
+  refused: 'The game didn\'t start',
   failed: 'The game wasn\'t patched',
 };
-const RING = {stopped: COLOR.muted, starting: WARN, waiting: GOOD, patching: WARN, online: ACCENT, offline: BAD, unsupported: BAD, failed: BAD, crashed: BAD};
-const ICON = {stopped: 'power', waiting: 'check', online: 'signal', offline: 'warning', unsupported: 'warning', failed: 'warning', crashed: 'warning'};
+const RING = {stopped: COLOR.muted, starting: WARN, waiting: GOOD, patching: WARN, online: ACCENT, offline: BAD, unsupported: BAD, failed: BAD, crashed: BAD, refused: BAD};
+const ICON = {stopped: 'power', waiting: 'check', online: 'signal', offline: 'warning', unsupported: 'warning', failed: 'warning', crashed: 'warning', refused: 'warning'};
 
-/** Waiting right after the game crashed says so: the ring and the headline name it for 15 minutes. */
+/** Waiting right after the game crashed, or after the console refused to start it, says so: the ring and the headline
+ * name it for 15 minutes. */
 function shownPhase(server) {
+  if (server.phase === 'waiting' && startRefused(server.status)) return 'refused';
   const g = server.status?.game;
   if (server.phase === 'waiting' && g && !g.running && g.crashed && g.goneAt && Date.now() - Date.parse(g.goneAt) < 15 * 60000) return 'crashed';
   return server.phase;
@@ -85,7 +88,9 @@ function facts(server) {
     if (s.firmware && s.firmware !== 'host') out.push({icon: 'ps5', text: `firmware ${s.firmware}`});
     const value = GAME.state && s.state?.[GAME.state.key];
     const error = server.phase === 'offline' && s.state?.[GAME.state.error];
+    const refused = server.phase === 'waiting' && startRefused(s);
     if (error) out.push({icon: 'warning', text: `error ${error}`, tone: 'bad'});
+    else if (refused) out.push({icon: 'warning', text: `error ${refused.code}`, tone: 'bad'});
     else if (value && s.game?.running && server.phase !== 'offline') out.push({icon: 'globe', text: `${GAME.state.label.toLowerCase()} ${value}`, tone: GAME.state.online.test(value) ? 'accent' : null});
     if (s.state?.clientGameVersion) out.push({icon: 'layers', text: `game ${s.state.clientGameVersion}`});
     if (Number(s.state?.laterMissionsHidden) > 0) out.push({icon: 'eyeoff', text: `${s.state.laterMissionsHidden} newer missions hidden`, tone: 'warn'});
@@ -224,6 +229,21 @@ function LookTile({server, onGo}) {
         </View>
         <Text numberOfLines={2} className="font-mid text-[14px] text-soft leading-[19px]">{error ? `It shows error ${error}.` : 'It\'s running, but it hasn\'t signed in yet.'}</Text>
         <Text numberOfLines={3} className="font-mid text-[14px] text-soft leading-[19px]">Close the game and start it again. If it stays like this, send a report.</Text>
+      </View>
+    );
+  }
+  const refused = server.phase === 'waiting' && startRefused(s);
+  if (refused) {
+    return (
+      <View focusKey="look" onPress={() => onGo('report')}
+        className="flex-1 h-[184px] rounded-3xl bg-panel/75 border-2 border-white/10 focused:border-snow px-[24px] py-[20px] gap-[10px]">
+        <View className="flex-row items-center gap-[10px]">
+          <Icon name="warning" size={22} color={BAD} />
+          <Text numberOfLines={1} className="font-heavy text-[17px] text-snow">{refused.opening ? 'Your PS5 couldn\'t open the game' : 'Your PS5 didn\'t start the game'}</Text>
+        </View>
+        <Text numberOfLines={2} className="font-mid text-[14px] text-soft leading-[19px]">
+          {`It gave error ${refused.code}${refused.opening ? ' on opening the installed game' : ''}. The server isn't the cause.`}</Text>
+        <Text numberOfLines={3} className="font-mid text-[14px] text-soft leading-[19px]">Get it to start from the home screen first, then try here again.</Text>
       </View>
     );
   }

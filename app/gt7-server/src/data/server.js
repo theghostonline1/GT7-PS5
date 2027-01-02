@@ -82,6 +82,13 @@ export function phaseOf(up, starting, status) {
   return 'patching';
 }
 
+/** The console's own refusal to start the game (diag.c reads it in the kernel log), for 15 minutes: {code, opening}, or null. */
+export function startRefused(status) {
+  const l = status?.launch;
+  if (!l?.failed || status.game?.running || Date.now() - Date.parse(l.seenAt) > 15 * 60000) return null;
+  return {code: l.code, opening: l.opening};
+}
+
 /** Whether this start counts for the status page as one that works: the game said it is online, where that is known. */
 export function provenOnline(status) {
   if (!GAME.state?.proof) return true;

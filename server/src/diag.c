@@ -9,7 +9,8 @@
 //                     patcher found (title, version, region, where its files are mounted from, the
 //                     eboot's sha256, dump or package), the patcher's timeline and per-site results,
 //                     warnings, game-specific state, the last requests (non-2xx bodies kept) and log
-//                     lines, the loader's kernel lines and what the kernel said when the game ended.
+//                     lines, the loader's kernel lines, what the kernel said when the game ended, and how the
+//                     console's own last start of the game went (launch: a start it refused, with its code).
 //   GET  /__log       server.log's tail (?which=previous for server.log.1, ?tail=bytes)
 //   GET  /__file      a file under the data folder (?name=relative path, ?tail=bytes)
 //   GET  /__eboot     a part of the game's eboot.bin as base64 (?title=, ?offset=, ?bytes= up to 768 KiB): the
@@ -51,6 +52,7 @@
 #define KEYS 32
 #define END_LINES 120  // kernel lines kept about the game's end
 #define KEEP_CRASHES 6
+#define START_LINES 24 // kernel lines kept about the console's start of the game
 #define TAIL_MAX (1024 * 1024)
 
 static pthread_mutex_t g_dl = PTHREAD_MUTEX_INITIALIZER;
@@ -98,6 +100,24 @@ typedef struct {
 } game_t;
 static game_t g_game;
 static json_t *g_payloads;  // this payload's ELFs in Payload Manager, hashed once at start
+
+// The console's last start of one of our titles, from the kernel log (starts_read).
+typedef struct {
+  char     title[16], version[16], seen_at[32];
+  uint32_t code;     // what its launcher answered, 0: nothing yet
+  bool     opening;  // it couldn't open the installed game's files
+  bool     screen;   // it showed its own error screen
+  bool     failed;
+  bool     open;     // the launcher hasn't answered yet: the lines that come are about this start
+  int      nlines;
+  char     lines[START_LINES][200];
+  json_t  *info;     // the game's files, when it failed
+} start_t;
+static start_t g_start;
+
+static pthread_mutex_t g_kl = PTHREAD_MUTEX_INITIALIZER;  // where starts_read stopped; taken before g_dl, never after
+static char   g_mark[2048];   // the last bytes read
+static size_t g_mark_len, g_mark_end;
 
 // ---------------------------------------------------------------- small helpers
 
@@ -441,9 +461,7 @@ static json_t *kernel_end(char *text, size_t size, long pid, const char *title, 
 
 // The loader's lines (elfldr, Payload Manager, kstuff) and anything naming this payload: H6, a
 // truncated ELF shows as "elfldr_read: No such file or directory".
-static json_t *loader_lines(void) {
-  size_t size = 0;
-  char *text = kernel_log(&size);
+static json_t *loader_lines(char *text, size_t size) {
   json_t *out = json_array();
   if (!text) return out;
   char **lines;
@@ -459,7 +477,6 @@ static json_t *loader_lines(void) {
     }
   }
   free(lines);
-  free(text);
   return out;
 }
 
@@ -617,10 +634,133 @@ static json_t *game_info(const char *title) {
   return o;
 }
 
+// ---------------------------------------------------------------- the console's own start of the game
+
+// The console can refuse to start the game: then there is never a process to patch, and only the kernel log says so.
+// Its launcher writes launchApp(<title>), the installed contentVersion, and what it answered (launchApp: LNC_ISOK::<code>).
+// An answer of its own (0x8094....) is often no failure: 0x80940011 is another app in front, and the console starts the
+// game again by itself. Those count only with the console's error screen (LaunchFlowError.<title>). Any other code is a
+// step of the start that failed (0x80020016 from mounting the installed package, reports of 11-22).
+
+static bool our_title(const char *t) { return valid_title(t) && strstr(g_titles, t); }
+
+static void start_line(const char *l) {   // under g_dl
+  const char *at = strstr(l, "SceLncService] launchApp(");
+  if (at) {
+    char t[16];
+    snprintf(t, sizeof(t), "%.*s", (int)strcspn(at + 25, ")"), at + 25);
+    g_start.open = false;
+    if (!our_title(t)) return;
+    json_decref(g_start.info);
+    memset(&g_start, 0, sizeof(g_start));
+    snprintf(g_start.title, sizeof(g_start.title), "%s", t);
+    stamp_now(g_start.seen_at, sizeof(g_start.seen_at));
+    g_start.open = true;
+    return;
+  }
+  // The error screen comes after the answer; the lines about closing it ("Unload") say nothing new.
+  if (g_start.code && (at = strstr(l, "LaunchFlowError.")) && !strncmp(at + 16, g_start.title, 9) && !strstr(l, "nload")) g_start.screen = true;
+  if (!g_start.open) return;
+  if (!g_start.version[0] && (at = strstr(l, "contentVersion={")))
+    snprintf(g_start.version, sizeof(g_start.version), "%.*s", (int)strcspn(at + 16, "}"), at + 16);
+  if (strstr(l, "mountApp0Dir: LNC_ISOK::")) g_start.opening = true;
+  if (g_start.nlines < START_LINES && (strstr(l, " ret = ") || strstr(l, "LNC_ISOK::") || strstr(l, "[PS]Error"))) {
+    const char *t = trimmed(l);
+    copy_clean(g_start.lines[g_start.nlines++], sizeof(g_start.lines[0]), t, strlen(t));
+  }
+  if ((at = strstr(l, " launchApp: LNC_ISOK::"))) {
+    g_start.code = (uint32_t)strtoul(at + 22, NULL, 16);
+    g_start.open = false;
+  }
+}
+
+static void start_forget(void) {   // under g_dl: what went wrong, not which game and version
+  json_decref(g_start.info);
+  g_start.info = NULL;
+  g_start.code = 0;
+  g_start.nlines = 0;
+  g_start.opening = g_start.screen = g_start.failed = g_start.open = false;
+}
+
+// Where the lines after the last reading begin. The buffer drops its oldest bytes, so what was read moves to the
+// front only; when it is gone, every line is a new one.
+static size_t unread(const char *text, size_t end) {
+  if (!g_mark_len) return 0;
+  for (size_t at = g_mark_end < end ? g_mark_end : end; at >= g_mark_len; at--)
+    if (!memcmp(text + at - g_mark_len, g_mark, g_mark_len)) return at;
+  return 0;
+}
+
+// Reads the kernel log and takes what is new in it, whole lines only. skip: nothing in it counts, a start comes now.
+// Returns the log (malloc'd) or NULL.
+static char *starts_read(size_t *size, bool skip) {
+  char title[16] = "", version[16] = "", code[16] = "", why[200] = "";
+  bool failed = false;
+  pthread_mutex_lock(&g_kl);
+  char *text = kernel_log(size);
+  size_t end = text ? *size : 0;
+  while (end && text[end - 1] != '\n') end--;
+  size_t from = text ? unread(text, end) : 0;
+  if (text) {
+    g_mark_end = end;
+    g_mark_len = end < sizeof(g_mark) ? end : sizeof(g_mark);
+    memcpy(g_mark, text + end - g_mark_len, g_mark_len);
+  }
+  char *fresh = !skip && end > from ? malloc(end - from + 1) : NULL, **lines = NULL;
+  size_t n = 0;
+  if (fresh) {
+    memcpy(fresh, text + from, end - from);
+    fresh[end - from] = 0;
+    n = split_lines(fresh, end - from, &lines);
+  }
+  pthread_mutex_lock(&g_dl);
+  if (skip) start_forget();
+  for (size_t i = 0; lines && i < n; i++) start_line(lines[i]);
+  if (g_game.pid > 0) {
+    start_forget();   // it runs: whatever went wrong before is over
+  } else if (!g_start.failed && g_start.code && (g_start.screen || g_start.code >> 16 != 0x8094)) {
+    g_start.failed = failed = true;
+    snprintf(title, sizeof(title), "%s", g_start.title);
+    snprintf(version, sizeof(version), "%s", g_start.version);
+    snprintf(code, sizeof(code), "0x%08x", g_start.code);
+    for (int i = 0; i < g_start.nlines && !why[0]; i++)   // the first step that gave this code
+      if (strstr(g_start.lines[i], code + 2)) snprintf(why, sizeof(why), "%s", g_start.lines[i]);
+  }
+  bool opening = g_start.opening;
+  pthread_mutex_unlock(&g_dl);
+  pthread_mutex_unlock(&g_kl);
+  free(lines);
+  free(fresh);
+  if (failed) {
+    LOGW("diag: the console didn't start %s (%s): %s%s; %s", title, version[0] ? version : "?", code,
+         opening ? ", it couldn't open the installed game" : "", why);
+    diag_phase("start game %s: the console refused it (%s)", title, code);
+    json_t *info = game_info(title);
+    pthread_mutex_lock(&g_dl);
+    if (g_start.failed && !g_start.info && !strcmp(g_start.title, title)) { g_start.info = info; info = NULL; }
+    pthread_mutex_unlock(&g_dl);
+    json_decref(info);
+  }
+  return text;
+}
+
+static json_t *start_json(void) {   // under g_dl
+  if (!g_start.title[0]) return json_null();
+  char code[16] = "";
+  if (g_start.code) snprintf(code, sizeof(code), "0x%08x", g_start.code);
+  json_t *lines = json_array();
+  for (int i = 0; i < g_start.nlines; i++) json_array_append_new(lines, json_string(g_start.lines[i]));
+  return json_pack("{s:s, s:s, s:s, s:b, s:s, s:b, s:o, s:o}", "title", g_start.title, "version", g_start.version,
+                   "seenAt", g_start.seen_at, "failed", g_start.failed, "code", code, "opening", g_start.opening,
+                   "lines", lines, "info", g_start.info ? json_deep_copy(g_start.info) : json_null());
+}
+
 typedef struct { pid_t pid; char title[16]; } info_job_t;
 
 static void *info_thread(void *arg) {
   info_job_t *job = arg;
+  size_t size = 0;
+  free(starts_read(&size, false));   // this start's lines, so a later reading doesn't take them for a new one
   json_t *info = game_info(job->title);
   json_t *eboot = json_object_get(info, "eboot");
   LOGI("diag: %s %s version %s (%s), %s, mounted from %s, eboot %s", job->title,
@@ -771,6 +911,7 @@ void diag_game(pid_t pid, const char *title) {
       // The game-specific values belong to a run (online state, client version): a new game starts clean.
       for (int i = 0; i < g_nkeys; i++) json_decref(g_keys[i].value);
       g_nkeys = 0;
+      start_forget();
       g_game.pid = pid;
       snprintf(g_game.title, sizeof(g_game.title), "%s", title ? title : "");
       stamp_now(g_game.seen_at, sizeof(g_game.seen_at));
@@ -946,6 +1087,8 @@ void diag_init(const char *name, const char *version, const char *data_dir, cons
   pthread_t th;
   if (pthread_create(&th, NULL, hash_payloads, NULL) == 0) pthread_detach(th);
   diag_phase("%s %s started", g_name, g_version);
+  size_t size = 0;
+  free(starts_read(&size, true));   // what was in the kernel log before this server started is not its business
 #if !defined(__PROSPERO__)
   const char *root = getenv("DIAG_ROOT");
   if (root && root[0] && pthread_create(&th, NULL, sim_thread, NULL) == 0) pthread_detach(th);
@@ -1074,7 +1217,7 @@ static void *launch_thread(void *arg) {
     lnc_param_t param = {sizeof(param), 0, 0, 0, 0};
     sceUserServiceGetForegroundUser((int *)&param.user_id);
     // The launch can answer an error code and still start the game (0x80940011 with the app itself in
-    // front, console 11-16): whether it started is what the patcher sees next, not this code.
+    // front, console 11-16): whether it started is what the patcher sees next, or starts_read, not this code.
     int rc = sceLncUtilLaunchApp(l->title, NULL, &param);
     LOGI("diag: start game %s -> 0x%x", l->title, (unsigned)rc);
     diag_phase("start game %s: asked the console (0x%x)", l->title, (unsigned)rc);
@@ -1083,6 +1226,16 @@ static void *launch_thread(void *arg) {
   LOGI("diag: start game %s (simulated on this host)", l->title);
   diag_phase("start game %s: launched (simulated)", l->title);
 #endif
+  // Whether the console refuses it: the app is suspended while the game starts, and doesn't ask for the status.
+  for (int i = 0; i < 45; i++) {
+    usleep(1000 * 1000);
+    size_t size = 0;
+    free(starts_read(&size, false));
+    pthread_mutex_lock(&g_dl);
+    bool known = g_start.failed || g_game.pid > 0;
+    pthread_mutex_unlock(&g_dl);
+    if (known) break;
+  }
   free(l);
   return NULL;
 }
@@ -1132,7 +1285,10 @@ static json_t *status_json(void) {
   json_object_set_new(o, "data", data_listing());
   json_object_set_new(o, "titles", json_string(g_titles));
   json_object_set_new(o, "installed", installed_titles());
-  json_object_set_new(o, "loader", loader_lines());
+  size_t size = 0;
+  char *kernel = starts_read(&size, false);
+  json_object_set_new(o, "loader", loader_lines(kernel, size));
+  free(kernel);
   json_object_set_new(o, "lastCrash", last_crash());
 
   pthread_mutex_lock(&g_dl);
@@ -1146,6 +1302,7 @@ static json_t *status_json(void) {
     json_object_set_new(game, "end", g_game.end ? json_deep_copy(g_game.end) : json_array());
   }
   json_object_set_new(o, "game", game);
+  json_object_set_new(o, "launch", start_json());
   json_t *timeline = json_array();
   for (unsigned i = g_nphases > PHASES ? g_nphases - PHASES : 0; i < g_nphases; i++)
     json_array_append_new(timeline, json_pack("{s:s, s:s}", "at", g_phases[i % PHASES].at, "text", g_phases[i % PHASES].text));
@@ -1225,6 +1382,8 @@ bool diag_handle(http_req_t *req, http_res_t *res) {
     l->wait_ms = v[0] ? atoi(v) : 0;
     if (l->wait_ms < 0 || l->wait_ms > 60000) l->wait_ms = 0;
     diag_phase("start game %s asked by the app", l->title);
+    size_t size = 0;
+    free(starts_read(&size, true));   // a start that failed before this one isn't this one's
     pthread_t th;
     if (pthread_create(&th, NULL, launch_thread, l) == 0) pthread_detach(th);
     else { free(l); http_res_error(res, 500, "thread", "cannot start"); return true; }

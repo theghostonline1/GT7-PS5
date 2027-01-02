@@ -37,11 +37,13 @@ const readText = (path, max = 64 * 1024) => {
   try { const t = FileSystem.readFile(path); return t.length > max ? t.slice(-max) : t; } catch { return null; }
 };
 
-/** The game this report is about: the running one, else the last one seen, else the first installed. */
+/** The game this report is about: the one the console refused to start, the running one, else the last one seen, else
+ * the first installed. Its version is the one in its param.json, or the one the console named when it started it. */
 export function reportGame(status) {
-  const g = status?.game;
-  const title = g?.title || status?.installed?.[0]?.title || GAME.titles[0].id;
-  return {title, version: g?.info?.contentVersion || '', name: GAME.titles.find(t => t.id === title)?.label || title};
+  const g = status?.game, l = status?.launch;
+  const title = (l?.failed && l.title) || g?.title || l?.title || status?.installed?.[0]?.title || GAME.titles[0].id;
+  const version = (g?.title === title && g.info?.contentVersion) || (l?.title === title && l.version) || '';
+  return {title, version, name: GAME.titles.find(t => t.id === title)?.label || title};
 }
 
 /** eboot.txt: the eboot.bin the game ran, as the server's status saw it (sha256 from diag.c), or null. */
@@ -93,7 +95,7 @@ function gameFiles(title, status) {
   // The server knows which sandbox the game runs in: _000, or _001 and up when that one is still taken.
   const seen = status?.game?.title === title && status.game.info?.param;
   for (const path of new Set([seen && seen[0] === '/' ? seen : `/mnt/sandbox/${title}_000/app0/sce_sys/param.json`,
-    `/system_ex/app/${title}/sce_sys/param.json`, `/user/app/${title}/mount.lnk`])) {
+    `/system_ex/app/${title}/sce_sys/param.json`, `/user/appmeta/${title}/param.json`, `/user/app/${title}/mount.lnk`])) {
     const text = readText(path, 32 * 1024);
     if (text != null) out.push(`== ${path}\n${text.trim()}`);
   }

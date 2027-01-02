@@ -1,5 +1,6 @@
 // What the console app's own server.js makes of a server's /__status (signin_test.py gives it one on stdin):
-//   node phase_test.mjs   prints {phase, works}: the state on its first screen, and whether it counts as a start that works
+//   node phase_test.mjs   prints {phase, works}: the state on its first screen, and whether it counts as a start that works;
+//   and refused: the console's own refusal to start the game, when there is one (diag_test.py)
 import {readFileSync} from 'node:fs';
 import {registerHooks} from 'node:module';
 
@@ -17,6 +18,7 @@ registerHooks({
     : next(url, url.includes('/app/') ? {...context, format: 'module'} : context)),
 });
 
-const {phaseOf, provenOnline} = await import('../app/gt7-server/src/data/server.js');
+const {phaseOf, provenOnline, startRefused} = await import('../app/gt7-server/src/data/server.js');
 const status = JSON.parse(readFileSync(0, 'utf8'));
-console.log(JSON.stringify({phase: phaseOf(true, false, status), works: provenOnline(status)}));
+const refused = startRefused(status);
+console.log(JSON.stringify({phase: phaseOf(true, false, status), works: provenOnline(status), ...(refused && {refused})}));
