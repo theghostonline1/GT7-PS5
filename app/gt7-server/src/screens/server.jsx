@@ -18,12 +18,13 @@ const TITLE = {
   waiting: 'Ready for the game',
   patching: 'Connecting the game',
   online: 'Online',
+  offline: 'Not signed in',
   unsupported: 'Version not supported',
   crashed: 'The game crashed',
   failed: 'The game wasn\'t patched',
 };
-const RING = {stopped: COLOR.muted, starting: WARN, waiting: GOOD, patching: WARN, online: ACCENT, unsupported: BAD, failed: BAD, crashed: BAD};
-const ICON = {stopped: 'power', waiting: 'check', online: 'signal', unsupported: 'warning', failed: 'warning', crashed: 'warning'};
+const RING = {stopped: COLOR.muted, starting: WARN, waiting: GOOD, patching: WARN, online: ACCENT, offline: BAD, unsupported: BAD, failed: BAD, crashed: BAD};
+const ICON = {stopped: 'power', waiting: 'check', online: 'signal', offline: 'warning', unsupported: 'warning', failed: 'warning', crashed: 'warning'};
 
 /** Waiting right after the game crashed says so: the ring and the headline name it for 15 minutes. */
 function shownPhase(server) {
@@ -83,7 +84,9 @@ function facts(server) {
     out.push({icon: 'clock', text: `up ${uptime(s.uptimeSec)}`});
     if (s.firmware && s.firmware !== 'host') out.push({icon: 'ps5', text: `firmware ${s.firmware}`});
     const value = GAME.state && s.state?.[GAME.state.key];
-    if (value && s.game?.running) out.push({icon: 'globe', text: `${GAME.state.label.toLowerCase()} ${value}`, tone: GAME.state.online.test(value) ? 'accent' : null});
+    const error = server.phase === 'offline' && s.state?.[GAME.state.error];
+    if (error) out.push({icon: 'warning', text: `error ${error}`, tone: 'bad'});
+    else if (value && s.game?.running && server.phase !== 'offline') out.push({icon: 'globe', text: `${GAME.state.label.toLowerCase()} ${value}`, tone: GAME.state.online.test(value) ? 'accent' : null});
     if (s.state?.clientGameVersion) out.push({icon: 'layers', text: `game ${s.state.clientGameVersion}`});
     if (Number(s.state?.laterMissionsHidden) > 0) out.push({icon: 'eyeoff', text: `${s.state.laterMissionsHidden} newer missions hidden`, tone: 'warn'});
   }
@@ -210,6 +213,20 @@ function LookTile({server, onGo}) {
   const s = server.status || server.lastStatus;
   const warnings = s?.warnings || [];
   const reqs = (s?.requests || []).slice(-3).reverse();
+  if (server.phase === 'offline') {
+    const error = s?.state?.[GAME.state.error];
+    return (
+      <View focusKey="look" onPress={() => onGo('report')}
+        className="flex-1 h-[184px] rounded-3xl bg-panel/75 border-2 border-white/10 focused:border-snow px-[24px] py-[20px] gap-[10px]">
+        <View className="flex-row items-center gap-[10px]">
+          <Icon name="warning" size={22} color={BAD} />
+          <Text numberOfLines={1} className="font-heavy text-[17px] text-snow">The game isn't signed in</Text>
+        </View>
+        <Text numberOfLines={2} className="font-mid text-[14px] text-soft leading-[19px]">{error ? `It shows error ${error}.` : 'It\'s running, but it hasn\'t signed in yet.'}</Text>
+        <Text numberOfLines={3} className="font-mid text-[14px] text-soft leading-[19px]">Close the game and start it again. If it stays like this, send a report.</Text>
+      </View>
+    );
+  }
   if (warnings.length) {
     return (
       <View focusKey="look" onPress={() => onGo('report')}

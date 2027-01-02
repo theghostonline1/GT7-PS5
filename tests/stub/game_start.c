@@ -9,6 +9,7 @@
 //    failed", PRX_PROCESS_STARTUP_FAILURE) and the console starts the game again.
 //  - kernel_mprotect changes the protection of the whole map entry the address is in, not of one page.
 //  - a debugger write doesn't land on read-only data; it does on code.
+//  - while the console app is in front the game is stopped (SSTOP in the process list).
 //
 // usage: game_start [-v]     exit 0 when every check passed
 #include <setjmp.h>
@@ -27,6 +28,7 @@ static int sim_usleep(unsigned us);
 #define PATCHER_C "../../server/src/patcher.c"
 #endif
 #include PATCHER_C
+#include "../../server/src/signin.c"
 #undef usleep
 
 #define BASE      0x400000
@@ -56,6 +58,7 @@ typedef struct {
   int64_t        hit_at, heal_at;  // something else is written over hit_va then, and taken back
   intptr_t       hit_va;
   uint8_t        hit[16], healed[16];
+  int64_t        behind, front;    // behind the console app from .. to
 } proc_t;
 
 static int64_t g_now;
@@ -85,7 +88,10 @@ void log_msg(int level, const char *fmt, ...) {
   if (g_logn >= sizeof(g_log)) g_logn = sizeof(g_log) - 1;
   if (g_verbose) printf("    %7.3f %s\n", (double)g_now / 1e6, line);
 }
-void notify(const char *fmt, ...) { (void)fmt; }
+static int g_popups;  // "the game isn't signed in"
+void notify(const char *fmt, ...) { g_popups += strstr(fmt, "isn't signed in") != NULL; }
+bool str_ieq(const char *a, const char *b) { return !strcasecmp(a, b); }
+bool str_iprefix(const char *s, const char *prefix) { return !strncasecmp(s, prefix, strlen(prefix)); }
 void diag_phase(const char *fmt, ...) { (void)fmt; }
 void diag_site(const char *name, const char *fmt, ...) { (void)name; (void)fmt; }
 void diag_sites_clear(void) {}
@@ -312,7 +318,7 @@ int sysctl(const int *mib, unsigned n, void *out, size_t *len, const void *in, s
     o->ki_pid = p->pid;
     o->ki_start.tv_sec = 1000 + p->start / 1000000;
     o->ki_start.tv_usec = (int)(p->start % 1000000);
-    o->ki_stat = 2;
+    o->ki_stat = p->behind && g_now >= p->behind && g_now < p->front ? SSTOP : 2;
     snprintf(o->ki_comm, sizeof(o->ki_comm), "eboot.bin");
   }
   if (out) memcpy(out, k, (size_t)count * sizeof(k[0]));
@@ -355,10 +361,11 @@ static void reset(const char *fmt, ...) {
   g_now = 1;
   g_logn = 0;
   g_log[0] = 0;
-  g_keys_read = 0;
+  g_keys_read = g_popups = 0;
   g_old_first = true;
   g_dump = 4000 * MS;
   g_hooked_pid = -1;
+  memset(&g_in, 0, sizeof(g_in));
   if (g_verbose) printf("--- %s\n", g_case);
 }
 static void play(int64_t until) {
@@ -523,6 +530,50 @@ int main(int argc, char **argv) {
         char *first = strstr(g_log, "isn't ours any more");
         check("not every second", !first || !strstr(first + 1, "isn't ours any more"));
       }
+
+    // 7. Patched is not signed in. A game that stays quiet is named after it ran for 60 s, and what its sign-in takes from
+    // us is in the log with it. The time it was behind the console app doesn't count.
+    for (int seen = 0; seen < 3; seen++) {  // its callbacks: registered with the console before the patch, with us, and called
+      reset("%s, it never signs in, callbacks %d", b->version, seen);
+      p = spawn(b, 10 * MS, 560 * MS);
+      p->behind = 20000 * MS, p->front = 50000 * MS;
+      play(3000 * MS);
+      check("it is signing in", !strcmp(state_of(&g_in), "signing in") && g_in.pid == p->pid);
+      if (seen) {
+        put64(p, slots_va(b), BASE + 0x1000);
+        put64(p, slots_va(b) + 0x10, BASE + 0x2000);
+        *img(p, slots_va(b) + 0x20) = seen == 1 ? 3 : 0;
+      }
+      play(85000 * MS);  // 55 s without the time behind the app
+      check("not named too early", !strcmp(state_of(&g_in), "signing in") && !logged("isn't signed in") && !g_popups);
+      play(95000 * MS);
+      check("then it isn't signed in", !strcmp(state_of(&g_in), "not signed in") && g_popups == 1);
+      check("the log says so, and that nothing was asked for", logged("the game isn't signed in after 60 s (no request yet; "));
+      static const char *const CB[] = {"signed-in callback never registered with us, network callback never registered with us",
+                                       "signed-in callback registered, not told yet, network callback registered, not told yet",
+                                       "signed-in callback told, network callback told"};
+      check("and how the game's callbacks stand", logged(CB[seen]));
+      check("and the issuer id", !b->issuer_var || logged("NP issuer id 0x100, written 1 times"));
+      play(200000 * MS);
+      char *first = strstr(g_log, "the game isn't signed in");
+      check("once", first && !strstr(first + 1, "the game isn't signed in") && g_popups == 1);
+      signin_request("/analytics/report_error_code", false, "CE-210716");
+      check("a code that comes later is named too, without another popup", logged("it reports error CE-210716") && g_popups == 1);
+      signin_request("/reward/get_list", true, NULL);
+      check("and when it signs in after all", !strcmp(state_of(&g_in), "signed in") && logged("the game signed in, "));
+    }
+    reset("%s, it signs in, crashes and is started again", b->version);
+    p = spawn(b, 10 * MS, 560 * MS);
+    p->dies_at = 100000 * MS;
+    proc_t *next = spawn(b, 101000 * MS, 560 * MS);
+    play(9000 * MS);
+    signin_request("/portal/connect", false, NULL);
+    signin_request("/auth/sign_in", false, NULL);
+    signin_request("/save/get_save_history", true, NULL);
+    play(99000 * MS);
+    check("signed in, and nothing else is said", !strcmp(state_of(&g_in), "signed in") && !logged("isn't signed in") && !g_popups);
+    play(103000 * MS);
+    check("the next start has to sign in by itself", g_in.pid == next->pid && !strcmp(state_of(&g_in), "signing in"));
   }
   printf("%s: %d checks, %d failed\n", g_bad ? "FAIL" : "ok", g_checks, g_bad);
   return g_bad != 0;

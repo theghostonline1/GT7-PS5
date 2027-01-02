@@ -2,7 +2,7 @@
 // Copyright (C) 2026 theghostonline
 // The server as the screens see it. Polls the payload's console-only /__status (diag.c) on
 // 127.0.0.1:<port> and exposes:
-//   {phase: 'stopped' | 'starting' | 'waiting' | 'patching' | 'online' | 'unsupported' | 'failed',
+//   {phase: 'stopped' | 'starting' | 'waiting' | 'patching' | 'online' | 'offline' | 'unsupported' | 'failed',
 //    up, status (the JSON), backend: {up, version, pid} | null, slot: checkSlot(), game: the running or
 //    last game with its version check, warnings, event, start(), stop(), startGame(title), refresh()}
 // On the Mac preview the server's host build answers on the same port (tools/sim.py).
@@ -74,10 +74,19 @@ export function phaseOf(up, starting, status) {
       // Patched is not online yet: where the game reports its own state, Online waits for it (007 on
       // the console 11-16 showed Online at its title screen, state 1 OFFLINE).
       const value = GAME.state && status.state?.[GAME.state.key];
-      return value && !GAME.state.online.test(String(value)) ? 'patching' : 'online';
+      if (!value || GAME.state.online.test(String(value))) return 'online';
+      // Offline: the game gave up, or has been running for a while without signing in (GT7, signin.c).
+      return GAME.state.offline?.test(String(value)) ? 'offline' : 'patching';
     }
   }
   return 'patching';
+}
+
+/** Whether this start counts for the status page as one that works: the game said it is online, where that is known. */
+export function provenOnline(status) {
+  if (!GAME.state?.proof) return true;
+  const value = status?.state?.[GAME.state.key];
+  return Boolean(value) && GAME.state.online.test(String(value));
 }
 
 export function useServer() {

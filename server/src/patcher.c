@@ -27,6 +27,9 @@ void patcher_status(char *out, size_t n) {
 void patcher_own(char *out, size_t n) {
   snprintf(out, n, "not available in host builds");
 }
+void patcher_login(char *out, size_t n) {
+  snprintf(out, n, "not available in host builds");
+}
 void psn_identity(char online_id[17], uint64_t *account_id, char country[4]) {
   snprintf(online_id, 17, "%s", g_cfg.psn_online_id[0] ? g_cfg.psn_online_id : "GT7Driver");
   *account_id = strtoull(g_cfg.psn_account_id, NULL, 10);
@@ -941,6 +944,11 @@ static bool            g_own_slots;
 static pid_t           g_own_pid = -1;
 static int64_t         g_own_at;
 static char            g_own_seen[32];
+// What the game's sign-in takes from us, as last seen: its two callbacks with their pending bits, and the issuer id.
+static uint8_t  g_login_cb[CB_LEN];
+static bool     g_login_seen;
+static int32_t  g_issuer;
+static unsigned g_issuer_set;
 
 static void own_start(pid_t pid, bool slots) {
   pthread_mutex_lock(&g_own_lock);
@@ -950,6 +958,9 @@ static void own_start(pid_t pid, bool slots) {
   g_own_pid = pid;
   g_own_at = now_micros();
   g_own_seen[0] = 0;
+  g_login_seen = false;
+  g_issuer = 0;
+  g_issuer_set = 0;
   pthread_mutex_unlock(&g_own_lock);
 }
 
@@ -1003,6 +1014,10 @@ static void own_watch(pid_t pid, intptr_t base, const build_t *b) {
     o->wrong = differ ? o->wrong + 1 : 0;
     if (o->wrong == 1) iso8601_now(o->since, sizeof(o->since));
     iso8601_now(g_own_seen, sizeof(g_own_seen));
+    if (!o->want[0] && !differ) {
+      memcpy(g_login_cb, got, sizeof(g_login_cb));
+      g_login_seen = true;
+    }
     pthread_mutex_unlock(&g_own_lock);
     // Twice in a row: a game that was just put behind an app reads back as zeros once.
     if (o->wrong == 2) {
@@ -1026,6 +1041,27 @@ void patcher_own(char *out, size_t n) {
                            o->wrong ? o->since : "", !o->wrong && o->since[0] ? " again" : "");
   }
   if (at < n) snprintf(out + at, n - at, "%s%s", g_nown ? "; last looked at " : "nothing of ours in a game yet", g_nown ? (g_own_seen[0] ? g_own_seen : "never") : "");
+  pthread_mutex_unlock(&g_own_lock);
+}
+
+// The game waits for "signed in" and "reachable" before it asks for anything. It gets them from our stubs when it
+// registered its callbacks with them; a game that registered with the console before the patch stays offline.
+void patcher_login(char *out, size_t n) {
+  pthread_mutex_lock(&g_own_lock);
+  if (!g_login_seen) {
+    snprintf(out, n, "its callbacks not looked at yet, NP issuer id 0x%x", (unsigned)g_issuer);
+  } else {
+    const char *how[2];
+    uint32_t    pending;
+    memcpy(&pending, g_login_cb + 0x20, 4);
+    for (int i = 0; i < 2; i++) {
+      uint64_t fn;
+      memcpy(&fn, g_login_cb + 0x10 * i, 8);
+      how[i] = !fn ? "never registered with us" : pending & (1u << i) ? "registered, not told yet" : "told";
+    }
+    snprintf(out, n, "signed-in callback %s, network callback %s, NP issuer id 0x%x, written %u times", how[0], how[1],
+             (unsigned)g_issuer, g_issuer_set);
+  }
   pthread_mutex_unlock(&g_own_lock);
 }
 
@@ -1361,10 +1397,14 @@ static int psn_hooks(pid_t pid, intptr_t base, const build_t *b) {
   // offline; left 0, portal's get_server_list returns 0xce210716 (CE-210716). Force it to np.
   if (b->issuer_var) {
     int32_t iss = 0;
-    if (mem_read(pid, base + b->issuer_var, &iss, sizeof(iss)) == 0 && iss != 0x100) {
+    if (mem_read(pid, base + b->issuer_var, &iss, sizeof(iss)) == 0) {
       int32_t np = 0x100;
-      if (mem_write(pid, base + b->issuer_var, &np, sizeof(np)) == 0 && iss == 0)
-        LOGI("patcher: NP issuer id 0 -> 0x100 (np)");
+      bool    wrote = iss != np && mem_write(pid, base + b->issuer_var, &np, sizeof(np)) == 0;
+      if (wrote && iss == 0) LOGI("patcher: NP issuer id 0 -> 0x100 (np)");
+      pthread_mutex_lock(&g_own_lock);
+      g_issuer = wrote ? np : iss;
+      g_issuer_set += wrote;
+      pthread_mutex_unlock(&g_own_lock);
     }
   }
 
@@ -1502,6 +1542,7 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out, const build_t **b
     }
     LOGI("patcher: %d URL templates point at http://%s", b->nsites, g_cfg.patch_domain);
     notify("Gran Turismo 7 online -> local server");
+    signin_watch(pid);  // from here on it can sign in
     set_status("pid %d (%s) patched, game uses http://%s", pid, b->version, g_cfg.patch_domain);
     *base_out = base;
     *build_out = b;
@@ -1602,6 +1643,7 @@ static void *patcher_main(void *arg) {
       psn_hooks(pid, base, build);
       channel_prep(pid, base, build);
       own_watch(pid, base, build);
+      signin_watch(pid);
       trace_poll(pid, base, build);
       if (!early && ++ticks % 50 == 0) verify_patch(pid, base, build);
     }

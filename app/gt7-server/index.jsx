@@ -18,7 +18,7 @@ import {ServerScreen, launchTitle} from './src/screens/server.jsx';
 import {ActivityScreen} from './src/screens/activity.jsx';
 import {ReportScreen} from './src/screens/report.jsx';
 import {SettingsScreen} from './src/screens/settings.jsx';
-import {useServer} from './src/data/server.js';
+import {provenOnline, useServer} from './src/data/server.js';
 import {loadPrefs, savePrefs} from './src/data/prefs.js';
 import {note} from './src/data/notes.js';
 import {sendWorks} from './src/data/report.js';
@@ -60,7 +60,7 @@ function Main({server, prefs, onPrefs}) {
     if (online && !wasOnline.current) {
       burstHere(ACCENT);
       try { Sound.play(notifySound); } catch { /* a nicety */ }
-      if (server.status) sendWorks(server.status);
+      if (server.status && provenOnline(server.status)) sendWorks(server.status);
     }
     wasOnline.current = online;
   }, [online]);

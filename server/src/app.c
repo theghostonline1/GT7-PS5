@@ -43,10 +43,17 @@ static void h_healthz(http_req_t *req, http_res_t *res) {
 
 // GT7's own lines in /__status: the backend and the patcher.
 void app_status_fill(json_t *o) {
-  char patcher[256], backend[512], own[256];
+  char patcher[256], backend[512], own[256], login[256];
   patcher_status(patcher, sizeof(patcher));
   patcher_own(own, sizeof(own));
+  patcher_login(login, sizeof(login));
   json_object_set_new(o, "inTheGame", json_string(own));
+  json_object_set_new(o, "loginInTheGame", json_string(login));
+  json_t *game = json_object_get(o, "game");
+  pid_t   pid = (pid_t)json_integer_value(json_object_get(game, "pid"));
+  // Without our patcher (patch = off, the tests) nobody else looks at the game.
+  if (pid && !g_cfg.patch_enabled && json_is_true(json_object_get(game, "running"))) signin_watch(pid);
+  signin_status(json_object_get(o, "state"), pid);
   api_status(backend, sizeof(backend));
   json_object_set_new(o, "mode", json_string("console"));
   json_object_set_new(o, "backend", json_string(backend));
@@ -55,11 +62,13 @@ void app_status_fill(json_t *o) {
   json_object_set_new(o, "logLevel", json_integer(g_cfg.log_level));
 }
 
-// And in a crash record: whether what we keep in the game's memory was still ours.
+// And in a crash record: whether what we keep in the game's memory was still ours, and how far its sign-in got.
 void app_crash_fill(FILE *f) {
-  char own[256];
-  patcher_own(own, sizeof(own));
-  fprintf(f, "what we keep in the game's memory: %s\n", own);
+  char line[700];
+  patcher_own(line, sizeof(line));
+  fprintf(f, "what we keep in the game's memory: %s\n", line);
+  signin_line(line, sizeof(line));
+  fprintf(f, "sign-in: %s\n", line);
 }
 
 void app_handle(http_req_t *req, http_res_t *res) {

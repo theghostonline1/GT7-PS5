@@ -4,7 +4,8 @@
 #   make                 PS5 payload, gt7-server.elf (ps5-payload-sdk v0.43+ with the jansson port)
 #   make host            the same server for macOS/Linux, build/gt7-server-host (patcher off)
 #   make test            on this computer: game starts on a simulated console (the patcher), then the online API
-#                        (Showcase and a lobby shared by two servers), and what a report and a crash record hold
+#                        (Showcase and a lobby shared by two servers), what a report and a crash record hold, and
+#                        whether the game signed in
 #
 # A payload only starts on firmwares its SDK knows (scripts/check-firmware.py). 14.xx needs ps5-payload-sdk newer than
 # v0.50: its master at dfcd88c5 or the first release after it, with the ports linked in.
@@ -19,7 +20,7 @@ export LLVM_CONFIG
 ELF  := gt7-server.elf
 HOST := build/gt7-server-host
 
-SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/api.c src/app.c src/patcher.c src/channel.c src/crypto.c src/save.c src/delivery.c src/content.c src/ugc.c src/mp.c src/diag.c
+SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/api.c src/app.c src/patcher.c src/channel.c src/crypto.c src/save.c src/delivery.c src/content.c src/ugc.c src/mp.c src/signin.c src/diag.c
 DEPS := $(SRCS) src/hs.h src/diag.h src/x86stub.h content/shop_info.json
 
 CFLAGS ?= -O2 -g
@@ -47,10 +48,10 @@ $(HOST): $(DEPS)
 # The patcher itself, built against a simulated console (../tests/stub/console has its headers).
 build/game-start: ../tests/stub/game_start.c $(wildcard ../tests/stub/console/*/*.h) $(DEPS)
 	@mkdir -p build
-	$(CC) $(CFLAGS) -I../tests/stub/console $(HOST_CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -I../tests/stub/console $(HOST_CFLAGS) -o $@ $< $(HOST_LDFLAGS) -ljansson
 
-# The parts don't depend on each other: make -j3 test runs them at the same time.
-test: starttest apitest diagtest
+# The parts don't depend on each other: make -j4 test runs them at the same time.
+test: starttest apitest diagtest signintest
 
 starttest: build/game-start
 	build/game-start
@@ -61,7 +62,10 @@ apitest: $(HOST)
 diagtest: $(HOST)
 	python3 -I ../tests/diag_test.py $(abspath $(HOST))
 
+signintest: $(HOST)
+	python3 -I ../tests/signin_test.py $(abspath $(HOST))
+
 clean:
 	rm -rf build $(ELF)
 
-.PHONY: all host test starttest apitest diagtest clean
+.PHONY: all host test starttest apitest diagtest signintest clean

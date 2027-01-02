@@ -18,7 +18,8 @@ export const GAME = {
   titles: [{id: 'PPSA01316', label: 'Gran Turismo 7'}, {id: 'PPSA01317', label: 'Gran Turismo 7 (USA)'}],
   builds: ['01.710.000', '01.690.000', '01.670.000'],
   buildNote: {},
-  state: null,
+  // signin.c: patched is not signed in. proof: a server that doesn't say it (0.2.2 and older) isn't reported as working.
+  state: {key: 'signIn', label: 'Game', online: /^signed in$/, offline: /^not signed in$/, error: 'errorCode', proof: true},
   problems: [
     {key: 'connect', label: 'Can\'t connect (CE code)', icon: 'globe'},
     {key: 'version', label: 'My game version isn\'t supported', icon: 'layers'},

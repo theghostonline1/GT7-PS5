@@ -183,6 +183,7 @@ def main(binary):
         check('pid 127 ended' in kernel and 'rip: 0000000000ce1bc3' in kernel, "the kernel's lines come first, as before")
         first, saves, rest = seen.split('\n\n')
         check(first.startswith("what we keep in the game's memory: "), "it says whether what we keep in the game's memory was ours")
+        check('\nsign-in: pid 127 signed in, signed in at 20' in first, 'and that the game was signed in')
         saves, rest = saves.splitlines(), rest.splitlines()
         check(saves[0] == 'the last /save/ requests:' and len(saves) == 1 + 1 + len(UPLOADS) + 1, 'the save requests of this start, and no other')
         check(f' POST /save/get_save_history: 0 bytes in, 200 with {hist[2]} bytes, ' in saves[1], 'the save history with the size of its answer')

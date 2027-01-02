@@ -54,6 +54,7 @@ export const PHASE = {
   waiting: {label: 'READY', dot: COLOR.good},
   patching: {label: 'CONNECTING', dot: COLOR.warn},
   online: {label: 'ONLINE', dot: ACCENT},
+  offline: {label: 'NOT SIGNED IN', dot: BAD},
   unsupported: {label: 'NOT SUPPORTED', dot: BAD},
   failed: {label: 'NOT PATCHED', dot: BAD},
 };

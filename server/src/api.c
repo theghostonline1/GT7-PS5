@@ -345,7 +345,21 @@ static const route_t ROUTES[] = {
 };
 
 void api_handle(http_req_t *req, http_res_t *res) {
-  LOGI("api: %s %s (%zu bytes)", req->method, req->path, req->body_len);
+  // The code the game shows the player is the only thing that says why it isn't signed in: it goes into the log.
+  char code[24] = "", note[72] = "";
+  bool reports = str_ieq(req->path, "/analytics/report_error_code");
+  bool known = reports && signin_code(req->body, req->body_len, code);
+  if (known) snprintf(note, sizeof(note), ": %s", code);
+  else if (reports) {
+    size_t at = (size_t)snprintf(note, sizeof(note), ": no code in it: ");
+    for (size_t i = 0; i < req->body_len && at + 1 < sizeof(note); i++) note[at++] = req->body[i] >= 32 && req->body[i] < 127 ? req->body[i] : '.';
+    note[at] = 0;
+  }
+  LOGI("api: %s %s (%zu bytes)%s", req->method, req->path, req->body_len, note);
+  if (req->peer_loopback && (known || !reports)) {  // the game on this console, not a lobby guest's
+    const char *token = http_header(req, "authorization");
+    signin_request(req->path, token && str_iprefix(token, "Bearer "), known ? code : NULL);
+  }
   route_fn fn = NULL;
   for (size_t i = 0; i < sizeof(ROUTES) / sizeof(ROUTES[0]); i++)
     if (str_ieq(req->path, ROUTES[i].path)) fn = ROUTES[i].fn;

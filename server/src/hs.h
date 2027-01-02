@@ -134,6 +134,13 @@ void        api_sport_fields(json_t *u);  // adds the sport_user fields (ratings
 const char *api_user_id(void);
 const char *api_online_id(void);
 const char *api_account_id(void);
+// ---------------------------------------------------------------- signin.c
+// Whether the running game signed in to this server.
+bool signin_code(const char *body, size_t len, char out[24]);               // the code in a report_error_code body
+void signin_request(const char *path, bool token, const char *code);        // one request of the game's (code: NULL, or what it reports)
+void signin_watch(pid_t pid);                // the patched game runs and isn't behind an app: called on and on
+void signin_status(json_t *state, pid_t pid);  // adds signIn, signInStep, errorCode and errorCodes for that start
+void signin_line(char *out, size_t n);       // the same in one line, for a crash record
 // ---------------------------------------------------------------- ugc.c
 // The Showcase (ugc, discover, collection, item, file/get_upload_url, uploads and UGC files). false: not
 // one of its routes.
@@ -184,5 +191,6 @@ void app_crash_fill(FILE *f);          // and its lines in a crash record
 void patcher_start(void);
 void patcher_status(char *out, size_t n);  // one line for /healthz
 void patcher_own(char *out, size_t n);     // whether our text and callback slots in the game's memory are still ours
+void patcher_login(char *out, size_t n);   // what the game's sign-in takes from the patch, as last seen in its memory
 // The PSN identity the game is given (config values, else the PS5 user name; the host build uses config).
 void psn_identity(char online_id[17], uint64_t *account_id, char country[4]);
