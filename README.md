@@ -61,7 +61,7 @@ every request itself. Nothing on disk is changed.
 
 ## Install
 
-Grab `GT7-PS5-PPSA99495.zip` and `gt7-server-0.2.4.elf` from the
+Grab `GT7-PS5-PPSA99495.zip` and `gt7-server-0.2.5.elf` from the
 [latest release](https://github.com/theghostonline1/GT7-PS5/releases/latest).
 
 1. **Back up your saves.** Copy your GT7 save data somewhere safe first.
@@ -77,7 +77,7 @@ Grab `GT7-PS5-PPSA99495.zip` and `gt7-server-0.2.4.elf` from the
 The app is a Media app, so it opens over the game without closing it. It shows what the server sees, and Report sends me the logs when something's wrong. If your game version isn't supported yet, the app says so, and a report
 with your game's files is how it gets added.
 
-No Payload Manager? Load `gt7-server-0.2.4.elf` with any loader (elfldr on port 9021 works)
+No Payload Manager? Load `gt7-server-0.2.5.elf` with any loader (elfldr on port 9021 works)
 before you start the game.
 
 ## Dealerships
@@ -127,7 +127,7 @@ that folder (and `ugc/` next to it) before you update.
 ## Other firmware and game versions
 
 Each Gran Turismo 7 build needs its own patch table, so a version other than
-01.710.000, 01.690.000 or 01.670.000 won't patch yet. To get yours added, start the game
+01.710.000, 01.700.000, 01.690.000 or 01.670.000 won't patch yet. To get yours added, start the game
 and send a report from the app while it's open. Leave The game's eboot.bin switched on in the list,
 that's the file I need. Please don't post game files in a public channel or an issue.
 
